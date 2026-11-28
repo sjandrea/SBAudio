@@ -24,9 +24,8 @@ programavhengig OPTO-modus. Overtoner (Dist 2 / Dist 3) øker med kompresjonen.
 | **Mix** | Parallellkompresjon. Det ukomprimerte signalet er fasekorrigert, så det oppstår ingen kamfiltrering. |
 | **Output** | Utgangsnivå (−24 til +12 dB). Skru ned når du skrur opp Input. |
 
-Grensesnittet er et lavt rack-panel i stil med originalen: knappene på rad, ratio og modus som LED-lister
-(klikk på en rad for å velge), og en **GR**-LED-stige fra 1 til 30 dB. Skjermen i midten viser en **historikk** over
-10 sekunder med demping (rød, øverst), nivå inn (grått felt) og nivå ut (hvit linje), med LED-metere for **INN** og **UT** under.
+Grensesnittet er et lavt 1U-panel i stil med Distressor-fronten, med alt på én rad: knappene, en **GR**-LED-stige
+fra 1 til 30 dB, ratio og modus som LED-lister (klikk på en rad for å velge) og LED-metere for **INN** og **UT**.
 Med **SMASH** på lyser alle ratio-LED-ene, som på maskinvaren.
 Dobbeltklikk på en knapp setter den tilbake til standardverdien. Vinduet kan skaleres fra hjørnet nede til høyre.
 

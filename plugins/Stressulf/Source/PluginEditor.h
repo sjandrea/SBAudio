@@ -25,7 +25,7 @@ namespace stressulfui
     class LedChoice : public juce::Component, public juce::TooltipClient
     {
     public:
-        LedChoice (juce::RangedAudioParameter&, const juce::StringArray& labels, const juce::String& title);
+        LedChoice (juce::RangedAudioParameter&, const juce::StringArray& labels, const juce::String& title, int rowsPerColumn = 0);
         void setTooltips (const juce::StringArray& t) { tips = t; }
         void setAllLit (bool);   // SMASH lights every LED, like the hardware's "all buttons in"
         void paint (juce::Graphics&) override;
@@ -37,7 +37,7 @@ namespace stressulfui
         juce::Rectangle<float> rowBounds (int) const;
         juce::StringArray labels, tips;
         juce::String title;
-        int current = 0;
+        int current = 0, rowsPerColumn = 0;
         bool allLit = false;
         juce::ParameterAttachment attachment;
     };
@@ -55,19 +55,6 @@ namespace stressulfui
         juce::Colour ledCol;
         bool on = false;
         juce::ParameterAttachment attachment;
-    };
-
-    /** Small dark screen with the last 10 s of input, output and gain reduction. */
-    class History : public juce::Component
-    {
-    public:
-        static constexpr int numPoints = 300; // 10 s at 30 Hz
-        void push (const Levels&);
-        void paint (juce::Graphics&) override;
-
-    private:
-        std::array<Levels, numPoints> data {};
-        int write = 0;
     };
 
     /** Vertical gain-reduction LED ladder (1 … 30 dB). */
@@ -103,7 +90,7 @@ public:
     void paint (juce::Graphics&) override;
     void resized() override;
 
-    static constexpr int designW = 1000, designH = 300;
+    static constexpr int designW = 1000, designH = 210;
 
 private:
     struct Content : public juce::Component
@@ -125,7 +112,6 @@ private:
     sbaudio::PresetBar presetBar;
     stressulfui::LedChoice ratioLeds, distLeds;
     stressulfui::LedToggle smashLed, detHpLed, bandLed, audioHpLed, linkLed;
-    stressulfui::History history;
     stressulfui::GrLadder grLadder;
     stressulfui::LevelRows levelRows;
 
@@ -135,7 +121,7 @@ private:
     juce::TooltipWindow tooltips { this, 700 };
 
     juce::Image background;   // painting, very faint behind the faceplate (Assets/background.jpg)
-    juce::Rectangle<int> faceplate, modeArea;
+    juce::Rectangle<int> faceplate;
     stressulfui::Levels last;
     int framesWithoutAudio = 0;
 

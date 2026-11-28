@@ -107,8 +107,8 @@ namespace stressulfui
     }
 
     //==========================================================================
-    LedChoice::LedChoice (RangedAudioParameter& p, const StringArray& l, const String& t)
-        : labels (l), title (t),
+    LedChoice::LedChoice (RangedAudioParameter& p, const StringArray& l, const String& t, int rpc)
+        : labels (l), title (t), rowsPerColumn (rpc > 0 ? rpc : l.size()),
           attachment (p, [this] (float v) { current = roundToInt (v); repaint(); }, nullptr)
     {
         attachment.sendInitialUpdate();
@@ -121,8 +121,10 @@ namespace stressulfui
 
     Rectangle<float> LedChoice::rowBounds (int i) const
     {
-        const float top = 16.0f, rowH = (getHeight() - top) / (float) labels.size();
-        return { 0.0f, top + rowH * (float) i, (float) getWidth(), rowH };
+        const int cols = (labels.size() + rowsPerColumn - 1) / rowsPerColumn;
+        const float top = 16.0f, rowH = (getHeight() - top) / (float) rowsPerColumn;
+        const float colW = (float) getWidth() / (float) cols;
+        return { colW * (float) (i / rowsPerColumn), top + rowH * (float) (i % rowsPerColumn), colW, rowH };
     }
 
     int LedChoice::rowAt (Point<int> p) const
@@ -183,69 +185,6 @@ namespace stressulfui
         g.setColour (on ? silk : silkDim);
         g.setFont (uiFont (11.0f, on));
         g.drawText (label, r.withTrimmedLeft (17.0f), Justification::centredLeft);
-    }
-
-    //==========================================================================
-    void History::push (const Levels& l)
-    {
-        data[(size_t) write] = l;
-        write = (write + 1) % numPoints;
-        repaint();
-    }
-
-    void History::paint (Graphics& g)
-    {
-        auto full = getLocalBounds().toFloat();
-        drawScreen (g, full);
-
-        auto plot = full.reduced (6.0f, 5.0f);
-        g.setColour (silkDim);
-        g.setFont (uiFont (9.0f, true));
-        g.drawText ("GR", plot.removeFromTop (11.0f), Justification::centredLeft);
-
-        constexpr float lo = -60.0f, grRange = 30.0f;
-        auto grLane = plot.removeFromTop (plot.getHeight() * 0.36f);
-        plot.removeFromTop (4.0f);
-        g.setFont (uiFont (9.0f, true));
-        g.drawText (utf8 ("INN · UT"), plot.removeFromTop (11.0f), Justification::centredLeft);
-        auto lvLane = plot;
-
-        auto ly = [&] (float db) { return lvLane.getBottom() - lvLane.getHeight() * jlimit (0.0f, 1.0f, (db - lo) / -lo); };
-        auto gy = [&] (float gr) { return grLane.getY() + grLane.getHeight() * jlimit (0.0f, 1.0f, gr / grRange); };
-
-        g.setColour (Colour (0xff1c1e23));
-        for (float db = -20.0f; db > lo; db -= 20.0f)
-            g.drawHorizontalLine (roundToInt (ly (db)), lvLane.getX(), lvLane.getRight());
-        g.drawHorizontalLine (roundToInt (gy (15.0f)), grLane.getX(), grLane.getRight());
-
-        const float dx = lvLane.getWidth() / (float) (numPoints - 1);
-        auto at = [&] (int i) -> const Levels& { return data[(size_t) ((write + i) % numPoints)]; };
-
-        Path inArea, outLine, grArea, grLine;
-        inArea.startNewSubPath (lvLane.getX(), lvLane.getBottom());
-        grArea.startNewSubPath (grLane.getX(), grLane.getY());
-        for (int i = 0; i < numPoints; ++i)
-        {
-            const float x = lvLane.getX() + dx * (float) i;
-            const auto& l = at (i);
-            inArea.lineTo (x, ly (l.inDb));
-            grArea.lineTo (x, gy (l.grDb));
-            if (i == 0) { outLine.startNewSubPath (x, ly (l.outDb)); grLine.startNewSubPath (x, gy (l.grDb)); }
-            else        { outLine.lineTo (x, ly (l.outDb));          grLine.lineTo (x, gy (l.grDb)); }
-        }
-        inArea.lineTo (lvLane.getRight(), lvLane.getBottom());
-        inArea.closeSubPath();
-        grArea.lineTo (grLane.getRight(), grLane.getY());
-        grArea.closeSubPath();
-
-        g.setColour (col::slate.withAlpha (0.45f));
-        g.fillPath (inArea);
-        g.setColour (silk.withAlpha (0.85f));
-        g.strokePath (outLine, PathStrokeType (1.2f));
-        g.setColour (stressCol.withAlpha (0.35f));
-        g.fillPath (grArea);
-        g.setColour (stressCol);
-        g.strokePath (grLine, PathStrokeType (1.4f));
     }
 
     //==========================================================================
@@ -326,7 +265,7 @@ namespace stressulfui
 StressulfEditor::StressulfEditor (StressulfProcessor& p)
     : AudioProcessorEditor (&p), proc (p), presetBar (*p.presets),
       ratioLeds (*p.apvts.getParameter (ParamIDs::ratio),
-                 { "1:1", "2:1", "3:1", "4:1", "6:1", "10:1", "20:1", "NUKE", "OPTO" }, "RATIO"),
+                 { "1:1", "2:1", "3:1", "4:1", "6:1", "10:1", "20:1", "NUKE", "OPTO" }, "RATIO", 5),
       distLeds (*p.apvts.getParameter (ParamIDs::dist), { "CLEAN", "DIST 2", "DIST 3" }, "DIST"),
       smashLed   (*p.apvts.getParameter (ParamIDs::smash),   "SMASH", ledRed),
       detHpLed   (*p.apvts.getParameter (ParamIDs::detHp),   "HP",    ledRed),
@@ -364,10 +303,9 @@ StressulfEditor::StressulfEditor (StressulfProcessor& p)
     setupToggle (audioHpLed, utf8 ("Audio-HP: fjerner rumling under 80 Hz i selve lyden."));
     setupToggle (linkLed,    utf8 ("Stereo-link: begge kanaler dempes likt, så stereobildet står stille."));
 
-    content.addAndMakeVisible (history);
     content.addAndMakeVisible (grLadder);
     content.addAndMakeVisible (levelRows);
-    for (auto* c : std::initializer_list<Component*> { &history, &grLadder, &levelRows })
+    for (auto* c : std::initializer_list<Component*> { &grLadder, &levelRows })
         c->setInterceptsMouseClicks (false, false);
 
     const std::pair<sbaudio::Knob*, const char*> knobs[] = {
@@ -422,36 +360,31 @@ void StressulfEditor::resized()
 
 void StressulfEditor::layoutContent()
 {
-    presetBar.setBounds (designW - 8 - 470, 7, 470, 26);
+    presetBar.setBounds (designW - 8 - 470, 5, 470, 24);
     presetBar.getOverlay().setBounds (content.getLocalBounds());
 
-    faceplate = { 0, 40, designW, designH - 40 };
-    const int top = faceplate.getY() + 14, bottom = designH - 14;
+    faceplate = { 0, 34, designW, designH - 34 };
+    const int top = faceplate.getY() + 10, h = designH - 10 - top;
 
-    // knobs, left to right like the hardware
-    input.setBounds   (34,  top + 20, 112, 172);
-    attack.setBounds  (150, top + 20, 92, 172);
-    release.setBounds (246, top + 20, 92, 172);
+    // left to right like the hardware: knobs, GR meter, ratio, character, mix/output
+    input.setBounds   (32,  top, 100, h);
+    attack.setBounds  (136, top, 84, h);
+    release.setBounds (224, top, 84, h);
 
-    // metering
-    grLadder.setBounds (350, top, 42, bottom - top);
-    history.setBounds  (402, top, 168, 168);
-    levelRows.setBounds (402, top + 176, 168, bottom - top - 176);
+    grLadder.setBounds (324, top, 42, h);
 
-    // ratio LEDs + SMASH
-    ratioLeds.setBounds (588, top, 70, 196);
-    smashLed.setBounds  (588, top + 204, 70, 20);
+    ratioLeds.setBounds (378, top, 150, 16 + 5 * 24);
+    smashLed.setBounds  (378 + 75, top + 16 + 4 * 24 + 2, 75, 20);   // under OPTO in the second column
 
-    // character: DIST, DETEKTOR, AUDIO
-    modeArea = { 670, top, 96, bottom - top };
-    distLeds.setBounds (670, top, 96, 76);
-    detHpLed.setBounds   (670, top + 100, 96, 20);
-    bandLed.setBounds    (670, top + 120, 96, 20);
-    audioHpLed.setBounds (670, top + 162, 96, 20);
-    linkLed.setBounds    (670, top + 182, 96, 20);
+    distLeds.setBounds   (540, top, 76, 16 + 3 * 24);
+    detHpLed.setBounds   (622, top + 16, 76, 24);
+    bandLed.setBounds    (622, top + 40, 76, 24);
+    audioHpLed.setBounds (704, top + 16, 76, 24);
+    linkLed.setBounds    (704, top + 40, 76, 24);
+    levelRows.setBounds  (540, top + h - 40, 240, 40);
 
-    mix.setBounds    (776, top + 20, 82, 172);
-    output.setBounds (862, top + 20, 112, 172);
+    mix.setBounds    (792, top, 80, h);
+    output.setBounds (876, top, 96, h);
 }
 
 void StressulfEditor::paintContent (Graphics& g)
@@ -460,10 +393,10 @@ void StressulfEditor::paintContent (Graphics& g)
     g.fillAll (col::bg);
 
     // top bar
-    auto bar = full.withHeight (40.0f);
+    auto bar = full.withHeight (34.0f);
     g.setColour (col::panel);
     g.fillRect (bar);
-    sbaudio::drawBrandTitle (g, { 14.0f, 0.0f, 340.0f, 40.0f }, "Stressulf", "COMPRESSOR", stressCol);
+    sbaudio::drawBrandTitle (g, { 14.0f, 0.0f, 340.0f, 34.0f }, "Stressulf", "COMPRESSOR", stressCol);
 
     // faceplate: dark anodised metal with a whisper of the painting behind it
     auto plate = faceplate.toFloat();
@@ -496,7 +429,7 @@ void StressulfEditor::paintContent (Graphics& g)
         g.fillRect (ear);
         g.setColour (Colours::white.withAlpha (0.05f));
         g.drawVerticalLine ((int) (x == 0.0f ? ear.getRight() - 1.0f : ear.getX()), ear.getY(), ear.getBottom());
-        for (float sy : { ear.getY() + 26.0f, ear.getBottom() - 26.0f })
+        for (float sy : { ear.getY() + 20.0f, ear.getBottom() - 20.0f })
         {
             auto screw = Rectangle<float> (11.0f, 11.0f).withCentre ({ ear.getCentreX(), sy });
             g.setGradientFill (ColourGradient (Colour (0xff6a6d73), screw.getX(), screw.getY(),
@@ -510,17 +443,17 @@ void StressulfEditor::paintContent (Graphics& g)
 
     // section dividers
     g.setColour (Colours::black.withAlpha (0.5f));
-    for (int x : { 343, 580, 664, 770 })
+    for (int x : { 316, 372, 534, 786 })
         g.drawVerticalLine (x, plate.getY() + 14.0f, plate.getBottom() - 14.0f);
     g.setColour (Colours::white.withAlpha (0.05f));
-    for (int x : { 344, 581, 665, 771 })
+    for (int x : { 317, 373, 535, 787 })
         g.drawVerticalLine (x, plate.getY() + 14.0f, plate.getBottom() - 14.0f);
 
     // silkscreen captions for the character column
     g.setColour (silkDim);
     g.setFont (uiFont (10.0f, true));
-    g.drawText ("DETEKTOR", Rectangle<int> (modeArea.getX(), detHpLed.getY() - 16, modeArea.getWidth(), 13), Justification::centredLeft);
-    g.drawText ("AUDIO",    Rectangle<int> (modeArea.getX(), audioHpLed.getY() - 16, modeArea.getWidth(), 13), Justification::centredLeft);
+    g.drawText ("DETEKTOR", Rectangle<int> (detHpLed.getX(),   detHpLed.getY() - 16,   80, 13), Justification::centredLeft);
+    g.drawText ("AUDIO",    Rectangle<int> (audioHpLed.getX(), audioHpLed.getY() - 16, 80, 13), Justification::centredLeft);
 }
 
 void StressulfEditor::timerCallback()
@@ -542,7 +475,6 @@ void StressulfEditor::timerCallback()
         last = {};
     }
 
-    history.push (last);
     grLadder.setGr (last.grDb);
     levelRows.setLevels (last);
 
