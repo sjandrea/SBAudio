@@ -405,6 +405,8 @@ namespace
         check (ok, "Core ML kjører", ok ? fmt (dt, " s per 7,8 s") : err);
         if (! ok) return;
 
+        double mixEnergy = 1e-20;
+        for (int i = 0; i < L; ++i) mixEnergy += (double) mix.data[(size_t) i] * mix.data[(size_t) i];
         std::vector<float> l ((size_t) L), r ((size_t) L);
         for (int s = 0; s < numModelSources; ++s)
         {
@@ -415,8 +417,12 @@ namespace
             double e = 0;
             for (int i = 0; i < L; ++i) e += (double) refL[i] * refL[i];
             if (e / L < 1.0e-6) continue;   // silent source in the synthetic reference
+            // A quiet source's SDR is dominated by fp16 noise, which varies with the GPU (GitHub's
+            // virtual GPU is ~15-30 dB worse than Apple silicon); then the error is judged against the mix.
             const double sdr = snrDb (refL, l.data(), L);
-            check (sdr > 30.0, (String ("Core ML = PyTorch: ") + modelSourceKey (s)).toRawUTF8(), fmt (sdr));
+            const double vsMix = sdr + 10.0 * std::log10 (mixEnergy / e);
+            check (sdr > 30.0 || vsMix > 30.0, (String ("Core ML = PyTorch: ") + modelSourceKey (s)).toRawUTF8(),
+                   fmt (sdr) + ", " + fmt (vsMix) + " under miksen");
         }
     }
 
