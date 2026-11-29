@@ -32,6 +32,12 @@ namespace renske
             P ("Vokal – Popp og S", { { plOn, 1 }, { plSens, 55 }, { dsOn, 1 }, { dsThr, -30 }, { dsMax, 10 } }),
             P ("Vokal – Klikkspor-lekkasje", { { blOn, 1 }, { blAmt, 70 }, { blMax, 24 } }),
 
+            // ---- live ----
+            P ("Live – Publikum lett", { { pbOn, 1 }, { pbAmt, 55 }, { pbMax, 15 }, { pbProt, 75 } }),
+            P ("Live – Publikum", { { pbOn, 1 }, { pbAmt, 70 }, { pbMax, 24 }, { pbProt, 60 } }),
+            P ("Live – Mye publikum", { { pbOn, 1 }, { pbAmt, 90 }, { pbMax, 32 }, { pbProt, 50 }, { pbRel, 80 } }),
+            P ("Live – Tale med applaus", { { pbOn, 1 }, { pbAmt, 75 }, { pbMax, 28 }, { pbProt, 70 }, { dsOn, 1 }, { dsThr, -30 } }),
+
             // ---- instruments ----
             P ("Gitar – Forsterkersus og brumm", { { dnOn, 1 }, { dnType, 2 }, { dnRed, 10 }, { hmOn, 1 }, { hmHarm, 8 } }),
             P ("Gitar – Akustisk rens", { { dnOn, 1 }, { dnType, 2 }, { dnRed, 8 }, { dnSmooth, 55 } }),

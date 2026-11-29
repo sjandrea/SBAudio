@@ -1,4 +1,4 @@
-project(Renske VERSION 1.0.0)
+project(Renske VERSION 1.1.0)
 
 juce_add_plugin(Renske
     COMPANY_NAME                "${SBAUDIO_COMPANY}"
@@ -25,3 +25,7 @@ target_sources(Renske PRIVATE
 target_link_libraries(Renske PRIVATE juce::juce_dsp)
 
 sbaudio_configure_plugin(Renske)
+
+if(SBAUDIO_TESTS)
+    add_subdirectory(tests)
+endif()

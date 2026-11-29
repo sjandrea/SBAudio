@@ -53,6 +53,10 @@ namespace
         { ParamIDs::dnRed,   "DEMPING", "Hvor mye støyen dempes. 6–12 dB er naturlig, mer kan gi en «undervanns»-lyd." },
         { ParamIDs::dnThr,   "TERSKEL", "Hvor mye over støygulvet lyden må være for å slippe gjennom. Høyere = mer fjernes." },
         { ParamIDs::dnSmooth,"GLATTING", "Glatter reduksjonen i tid og frekvens. Mot «kvitrende» artefakter." },
+        { ParamIDs::pbAmt,   "MENGDE", "Hvor mye av publikum som fjernes. Høyere tar mer, også rett under stemmen." },
+        { ParamIDs::pbMax,   "MAKS DEMPING", "Den største dempingen av publikum (mellom frasene). 15–24 dB høres naturlig ut, mer gir helt stille pauser." },
+        { ParamIDs::pbProt,  "VOKALVERN", "Hvor godt stemmen skånes: overtoner, S-lyder, pust og utklingning. Høyere = tryggere for vokalen, litt mer publikum igjen." },
+        { ParamIDs::pbRel,   "SLIPP", "Hvor raskt dempingen kommer etter at stemmen stopper. Lengre gir mykere utklingning." },
         { ParamIDs::isAmt,   "SEPARASJON", "Hvor strengt stemmen skilles fra bakgrunnen." },
         { ParamIDs::isBg,    "BAKGRUNN", "Hvor mye av bakgrunnen som blir igjen." },
         { ParamIDs::rvAmt,   "MENGDE", "Hvor mye romklang som fjernes." },
@@ -122,6 +126,11 @@ namespace renskeui
 
     void ChainRow::setSelected (bool s) { if (s != selected) { selected = s; repaint(); } }
 
+    void ChainRow::setState (bool unavailable, bool solo)
+    {
+        if (unavailable != dim || solo != soloed) { dim = unavailable; soloed = solo; repaint(); }
+    }
+
     void ChainRow::setActivity (float v, bool isOn)
     {
         if (std::abs (v - activity) > 0.05f || isOn != on) { activity = v; on = isOn; repaint(); }
@@ -140,10 +149,18 @@ namespace renskeui
 
         auto text = r.withTrimmedLeft (32.0f);
         auto actR = text.removeFromRight (62.0f);
-        g.setColour (on ? col::text : col::textDim);
+        g.setColour ((on && ! dim) ? col::text : col::textDim.withAlpha (dim ? 0.5f : 1.0f));
         g.setFont (uiFont (12.0f, true));
         g.drawText (u8 (info.name), text, Justification::centredLeft);
 
+        if (soloed)
+        {
+            g.setColour (col::amber);
+            g.setFont (uiFont (10.0f, true));
+            g.drawText ("LYTT", actR.reduced (4.0f, 0.0f), Justification::centredRight);
+            return;
+        }
+        if (dim) { g.setColour (col::textDim); g.setFont (uiFont (9.5f, true)); g.drawText ("AV (LAV FORS.)", actR.withTrimmedLeft (-20.0f), Justification::centredRight); return; }
         if (! on) return;
         String v;
         float t = 0.0f;
@@ -265,7 +282,7 @@ namespace renskeui
         power.setClickingTogglesState (true);
         power.setColour (TextButton::buttonOnColourId, rCol);
         power.setColour (TextButton::textColourOnId, col::bg);
-        power.onStateChange = [this] { power.setButtonText (power.getToggleState() ? "PÅ" : "AV"); };
+        power.onStateChange = [this] { power.setButtonText (power.getToggleState() ? u8 ("PÅ") : String ("AV")); };
         addAndMakeVisible (power);
 
         learnBtn.setColour (TextButton::buttonOnColourId, col::amber);
@@ -289,6 +306,17 @@ namespace renskeui
             else proc.startLearn();
         };
         addChildComponent (learnBtn);
+
+        soloBtn.setClickingTogglesState (true);
+        soloBtn.setColour (TextButton::buttonOnColourId, col::amber);
+        soloBtn.setColour (TextButton::textColourOnId, col::bg);
+        soloBtn.setTooltip (u8 ("Lytt bare på det denne modulen fjerner (modulen alene, også om den er av). "
+                                "Fint for å stille inn: hører du stemme eller musikk her, er den for kraftig. Klikk igjen for å slå av."));
+        soloBtn.onClick = [this]
+        {
+            if (info != nullptr) proc.soloModule = soloBtn.getToggleState() ? info->index : -1;
+        };
+        addAndMakeVisible (soloBtn);
         startTimerHz (10);
     }
 
@@ -362,6 +390,8 @@ namespace renskeui
         auto r = getLocalBounds().reduced (16, 12);
         auto head = r.removeFromTop (26);
         power.setBounds (head.removeFromRight (56).reduced (0, 2));
+        head.removeFromRight (8);
+        soloBtn.setBounds (head.removeFromRight (64).reduced (0, 2));
         r.removeFromTop (52);   // help text
 
         // row of choices / toggles / learn
@@ -438,7 +468,14 @@ namespace renskeui
     void ModulePanel::timerCallback()
     {
         if (info == nullptr) return;
+        soloBtn.setToggleState (proc.soloModule.load() == info->index, dontSendNotification);
         String s;
+        if (proc.isLowLatency() && RenskeProcessor::isSpectral (info->index))
+        {
+            s = u8 ("Av fordi LAV FORSINKELSE er på (spektralmodulene trenger den lange forsinkelsen).");
+            if (s != status) { status = s; repaint(); }
+            return;
+        }
         switch (info->index)
         {
             case renske::Shared::mDenoise:
@@ -450,6 +487,13 @@ namespace renskeui
             case renske::Shared::mHum:
                 s = u8 ("Grunntone i bruk: ") + String (proc.shared.humFreq.load(), 2) + " Hz";
                 break;
+            case renske::Shared::mCrowd:
+            {
+                const float f0 = proc.shared.vocalPitch.load();
+                s = f0 > 0.0f ? u8 ("Stemme funnet: ") + String (roundToInt (f0)) + u8 (" Hz – overtonene beskyttes")
+                              : u8 ("Ingen stemme akkurat nå – publikum dempes");
+                break;
+            }
             case renske::Shared::mBleed:
                 s = proc.sidechainActive.load() ? u8 ("Sidechain: signal mottas.")
                                                 : u8 ("Sidechain: ingen signal. Velg kilden i sidechain-menyen øverst i plugin-vinduet i Logic.");
@@ -530,7 +574,7 @@ namespace renskeui
         results.setColour (TextEditor::outlineColourId, col::panelEdge);
         results.setColour (TextEditor::focusedOutlineColourId, col::panelEdge);
         results.setColour (TextEditor::textColourId, col::text);
-        results.setText (u8 ("Trykk ANALYSER og spill av lyden. Assistenten ser etter klipping, klikk, brumm, popp, støy, "
+        results.setText (u8 ("Trykk ANALYSER og spill av lyden. Assistenten ser etter klipping, klikk, brumm, popp, støy, publikum, "
                              "romklang, pust og S-lyder, og foreslår innstillinger."), false);
         addAndMakeVisible (results);
     }
@@ -636,6 +680,15 @@ RenskeEditor::RenskeEditor (RenskeProcessor& p)
     content.addAndMakeVisible (deltaBtn);
     deltaAtt = std::make_unique<AudioProcessorValueTreeState::ButtonAttachment> (proc.apvts, ParamIDs::delta, deltaBtn);
 
+    lowLatBtn.setButtonText ("LAV FORSINKELSE");
+    lowLatBtn.setClickingTogglesState (true);
+    lowLatBtn.setColour (TextButton::buttonOnColourId, rCol);
+    lowLatBtn.setColour (TextButton::textColourOnId, col::bg);
+    lowLatBtn.setTooltip (u8 ("For innspilling og live: forsinkelsen går ned fra ca. 107 ms til ca. 11 ms. Bare tidsmodulene "
+                              "(de-clip, de-click, de-crackle, munnklikk, de-hum, de-plosive) virker; spektralmodulene står av."));
+    content.addAndMakeVisible (lowLatBtn);
+    lowLatAtt = std::make_unique<AudioProcessorValueTreeState::ButtonAttachment> (proc.apvts, ParamIDs::lowLat, lowLatBtn);
+
     select (renske::Shared::mDenoise);
 
     setResizable (true, true);
@@ -647,6 +700,7 @@ RenskeEditor::RenskeEditor (RenskeProcessor& p)
 
 RenskeEditor::~RenskeEditor()
 {
+    proc.soloModule = -1;   // never leave the plugin in "listen to one module" when the window is closed
     stopTimer();
     setLookAndFeel (nullptr);
 }
@@ -666,9 +720,10 @@ void RenskeEditor::layoutContent()
     presetBar.setBounds (designW - 8 - 470, 8, 470, 28);
     presetBar.getOverlay().setBounds (content.getLocalBounds());
 
-    chainPanel = { 12, 56, 240, 30 + rows.size() * 30 + 10 };
+    constexpr int rowH = 28;
+    chainPanel = { 12, 56, 240, 30 + rows.size() * rowH + 10 };
     int y = chainPanel.getY() + 30;
-    for (auto* r : rows) { r->setBounds (chainPanel.getX() + 6, y, chainPanel.getWidth() - 12, 30); y += 30; }
+    for (auto* r : rows) { r->setBounds (chainPanel.getX() + 6, y, chainPanel.getWidth() - 12, rowH); y += rowH; }
     assistant.setBounds (12, chainPanel.getBottom() + 10, 240, designH - 12 - (chainPanel.getBottom() + 10));
 
     rightPanel = { designW - 12 - 150, 56, 150, designH - 12 - 56 };
@@ -678,13 +733,15 @@ void RenskeEditor::layoutContent()
 
     auto rp = rightPanel.reduced (14, 12);
     rp.removeFromTop (22);
-    meters.setBounds (rp.removeFromTop (250).reduced (8, 0));
+    meters.setBounds (rp.removeFromTop (212).reduced (8, 0));
     rp.removeFromTop (16);
     outKnob.setBounds (rp.removeFromTop (112));
     rp.removeFromTop (6);
     mixKnob.setBounds (rp.removeFromTop (112));
     rp.removeFromTop (12);
     deltaBtn.setBounds (rp.removeFromTop (28));
+    rp.removeFromTop (8);
+    lowLatBtn.setBounds (rp.removeFromTop (28));
 }
 
 void RenskeEditor::paintContent (Graphics& g)
@@ -741,6 +798,7 @@ void RenskeEditor::timerCallback()
         const bool on = proc.apvts.getRawParameterValue (m.onId)->load() > 0.5f;
         if (! on) shown = 0.0f;
         r->setActivity (shown, on);
+        r->setState (proc.isLowLatency() && RenskeProcessor::isSpectral (m.index), proc.soloModule.load() == m.index);
     }
 
     // spectrogram

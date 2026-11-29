@@ -17,6 +17,7 @@ namespace renskeui
 
         void setSelected (bool);
         void setActivity (float value, bool isOn);   // events/s or dB
+        void setState (bool unavailable, bool solo); // spectral module with low latency / listened to alone
 
         std::function<void()> onSelect;
         const renske::ModuleInfo& info;
@@ -24,7 +25,7 @@ namespace renskeui
     private:
         juce::TextButton power;
         std::unique_ptr<juce::AudioProcessorValueTreeState::ButtonAttachment> att;
-        bool selected = false, on = false;
+        bool selected = false, on = false, dim = false, soloed = false;
         float activity = 0.0f;
     };
 
@@ -63,7 +64,7 @@ namespace renskeui
 
         RenskeProcessor& proc;
         const renske::ModuleInfo* info = nullptr;
-        juce::TextButton power { "AV" };
+        juce::TextButton power { "AV" }, soloBtn { "LYTT" };
         std::unique_ptr<juce::AudioProcessorValueTreeState::ButtonAttachment> powerAtt;
 
         juce::OwnedArray<sbaudio::Knob> knobs;
@@ -145,9 +146,9 @@ private:
     renskeui::Assistant assistant;
 
     sbaudio::Knob outKnob { "OUTPUT" }, mixKnob { "MIX" };
-    juce::TextButton deltaBtn;
+    juce::TextButton deltaBtn, lowLatBtn;
     std::vector<std::unique_ptr<juce::AudioProcessorValueTreeState::SliderAttachment>> sliderAtts;
-    std::unique_ptr<juce::AudioProcessorValueTreeState::ButtonAttachment> deltaAtt;
+    std::unique_ptr<juce::AudioProcessorValueTreeState::ButtonAttachment> deltaAtt, lowLatAtt;
     juce::TooltipWindow tooltips { this, 700 };
 
     std::array<float, renske::Shared::numModules> shownActivity {};

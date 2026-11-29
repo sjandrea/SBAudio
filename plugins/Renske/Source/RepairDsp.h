@@ -72,6 +72,27 @@ namespace renske
         }
     };
 
+    /** Narrow band-pass in double precision (constant 0 dB peak). x - cut * band(x) is a notch whose
+        -3 dB width is f/q, much narrower in effect than a deep peaking cut with the same Q. */
+    struct NarrowBand
+    {
+        double b0 = 0, b2 = 0, a1 = 0, a2 = 0, z1 = 0, z2 = 0;
+        void set (double sr, double f, double q)
+        {
+            const double w = juce::MathConstants<double>::twoPi * jlimit (5.0, sr * 0.45, f) / sr;
+            const double al = std::sin (w) / (2.0 * q), a0 = 1.0 + al;
+            b0 = al / a0; b2 = -al / a0; a1 = -2.0 * std::cos (w) / a0; a2 = (1.0 - al) / a0;
+        }
+        double process (double x) noexcept
+        {
+            const double y = b0 * x + z1;
+            z1 = -a1 * y + z2;
+            z2 = b2 * x - a2 * y;
+            return y;
+        }
+        void reset() { z1 = z2 = 0.0; }
+    };
+
     //==========================================================================
     /** Fixed-length delay for the dry signal (mix / "removed only"). */
     struct DelayLine
@@ -82,6 +103,13 @@ namespace renske
             for (int c = 0; c < 2; ++c) buf[c].assign ((size_t) jmax (1, d), 0.0f);
             pos = 0;
             ch = numCh;
+        }
+        /** Shorter delay within the prepared length (no allocation); clears the line. */
+        void setDelay (int delay)
+        {
+            d = jlimit (0, (int) buf[0].size(), delay);
+            pos = 0;
+            reset();
         }
         float process (int c, float x) noexcept
         {
@@ -122,6 +150,11 @@ namespace renske
         bool essOn = false;      int essMode = 1;  float essThrDb = -30.0f;  float essFreq = 5500.0f;  float essMaxDb = 12.0f;
         bool rebalOn = false;    float rebalVox = 0.0f, rebalBass = 0.0f, rebalPerc = 0.0f, rebalOther = 0.0f;
         float rebalSep = 50.0f;
+        // crowd / audience noise on vocals
+        bool crowdOn = false;    float crowdAmount = 70.0f;  float crowdDepthDb = 24.0f;  float crowdProtect = 60.0f;
+        float crowdReleaseMs = 120.0f;
+        // monitoring: the spectral stage outputs what its modules remove instead of what they keep
+        bool outputRemoved = false;
     };
 
     //==========================================================================
@@ -129,12 +162,13 @@ namespace renske
     struct Shared
     {
         enum Module { mDeclip, mClick, mCrackle, mMouth, mHum, mPlosive, mBleed, mDenoise, mIsolate, mReverb,
-                      mBreath, mEss, mRebal, numModules };
+                      mBreath, mEss, mRebal, mCrowd, numModules };
 
         // activity per module (max since last GUI read; events per GUI read for repairs, dB for gain modules)
         std::array<std::atomic<float>, numModules> activity {};
 
         std::atomic<float> humFreq { 0.0f };       // detected / used fundamental
+        std::atomic<float> vocalPitch { 0.0f };    // crowd module: tracked vocal pitch (0 = not voiced)
 
         // learned noise profile (bins at the current FFT size), written by audio thread on learn finish
         std::atomic<int> learnCommand { 0 };       // 1 = start, 2 = finish, 3 = cancel
@@ -156,12 +190,13 @@ namespace renske
         std::atomic<float> anHumDb { 0.0f }, anHumFreq { 0.0f };
         std::atomic<float> anNoiseDb { -120.0f }, anSignalDb { -120.0f }, anReverb { 0.0f }, anPeak { 0.0f };
         std::atomic<float> anSibDb { -120.0f };
+        std::atomic<int> anVoiced { 0 }, anCrowd { 0 };
 
         void resetAnalysis()
         {
             anSeconds = 0; anClips = 0; anClicks = 0; anCrackle = 0; anMouth = 0; anPlosives = 0; anBreaths = 0;
             anFrames = 0; anSibFrames = 0; anHumDb = 0; anHumFreq = 0; anNoiseDb = -120; anSignalDb = -120;
-            anReverb = 0; anPeak = 0; anSibDb = -120;
+            anReverb = 0; anPeak = 0; anSibDb = -120; anVoiced = 0; anCrowd = 0;
         }
     };
 
@@ -217,10 +252,13 @@ namespace renske
 
         int getLatency() const { return 2 * H; }
 
-        void prepare (double sampleRate, int numChannels)
+        /** lowLatency: 1/4 of the normal window (about 11 ms latency instead of 43 ms at 48 kHz).
+            Shorter model windows, so slightly less precise repairs. */
+        void prepare (double sampleRate, int numChannels, bool lowLatency = false)
         {
             sr = sampleRate;
             H = sr <= 50000.0 ? 1024 : sr <= 100000.0 ? 2048 : 4096;
+            if (lowLatency) H /= 4;
             channels = jlimit (1, 2, numChannels);
             for (int c = 0; c < 2; ++c)
             {
@@ -330,7 +368,7 @@ namespace renske
                     const auto& run = runs[r];
                     const int lo = run.start - 1, hi = run.end + 1;   // neighbours are often distorted too
                     // short runs: LSAR; long runs (or no model): smooth polynomial through both sides
-                    if (hi - lo > 12 || ! haveLpc || ! lsar (x, lo, hi)) polyFill (x, run.start, run.end);
+                    if (hi - lo > lsarMaxRun || ! haveLpc || ! lsar (x, lo, hi)) polyFill (x, run.start, run.end);
                     for (int n = run.start; n < run.end; ++n)
                         x[n] = run.sign * jlimit (run.level, run.level * 4.0f, x[n] * run.sign);   // stay outside the clip level
                 }
@@ -343,13 +381,49 @@ namespace renske
             // ---- LPC on the whole window (after de-clipping) ----
             if (! computeLpc (x, total)) return;
 
-            // ---- residual over the block (+ margin into the look-ahead) ----
+            // ---- residual over the block (+ margins of one maximum pitch period on both sides) ----
+            // pitch 80..400 Hz (with the short low-latency window only what fits in the margins)
+            const int lagLo = (int) (sr * 0.0025), lagHi = jmin ((int) (sr * 0.0125), a - order - 8, total - b - 8);
+            const int r0 = jmax (order, a - lagHi - 8), r1 = jmin (total, b + lagHi + 8);
             const int e0 = a - 8, e1 = jmin (total, b + order + 8);
-            for (int n = e0; n < e1; ++n)
+            for (int n = r0; n < r1; ++n)
             {
                 double e = x[n];
                 for (int k = 1; k <= order; ++k) e += A[k] * x[n - k];
                 resid[(size_t) n] = (float) e;
+            }
+
+            // ---- periodicity of the waveform (voiced speech/singing) ----
+            // Glottal pulses look like clicks in the residual. They repeat every pitch period; clicks and
+            // crackle do not. The period comes from the waveform itself (decimated autocorrelation), not
+            // from the residual, so dense random crackle can not fake a period.
+            int period = 0;
+            {
+                constexpr int dec = 4;
+                const int lLo = jmax (1, lagLo / dec), lHi = lagHi / dec;
+                const int nBlk = (b - a) / dec, envLen = jmin (H, nBlk + lHi);
+                float* d = scratch.data();   // H floats, reused below for the median (after this block)
+                double mean = 0;
+                for (int i = 0; i < envLen; ++i)
+                {
+                    const int n = a - lHi * dec + i * dec;   // starts one max period before the block
+                    d[i] = 0.25f * (x[n] + x[n + 1] + x[n + 2] + x[n + 3]);
+                    mean += d[i];
+                }
+                mean /= jmax (1, envLen);
+                for (int i = 0; i < envLen; ++i) d[i] -= (float) mean;
+                double best = 0.0; int bestL = 0;
+                for (int L = lLo; L <= lHi; ++L)
+                {
+                    double num = 0, d0 = 0, d1 = 0;
+                    for (int i = lHi; i < envLen; ++i)
+                    {
+                        num += (double) d[i] * d[i - L]; d0 += (double) d[i] * d[i]; d1 += (double) d[i - L] * d[i - L];
+                    }
+                    const double rr = (d0 > 0 && d1 > 0) ? num / std::sqrt (d0 * d1) : 0.0;
+                    if (rr > best) { best = rr; bestL = L; }
+                }
+                if (best > periodicMin && lHi > lLo) period = bestL * dec;
             }
 
             // robust scale: median |e| of the block
@@ -363,34 +437,61 @@ namespace renske
 
             // k = threshold in sigmas; hp = detect on the differentiated residual (bright, short mouth clicks).
             // Hits closer than 'width' are joined into one repair.
-            auto detect = [&] (float k, float widthMs, bool hp, bool doMark) -> int
+            auto sig = [&] (int n, bool hp) { return hp ? resid[(size_t) n] - resid[(size_t) (n - 1)] : resid[(size_t) n]; };
+            auto peakNear = [&] (int centre, int tol, bool hp)
+            {
+                float m = 0.0f;
+                for (int j = jmax (r0 + 1, centre - tol); j <= jmin (r1 - 1, centre + tol); ++j) m = jmax (m, std::abs (sig (j, hp)));
+                return m;
+            };
+            // ratio: how much stronger than the pulse one period away a hit must be to count as a click
+            auto detect = [&] (float k, float widthMs, bool hp, bool doMark, float ratio) -> int
             {
                 const float thr = k * sigma * (hp ? 1.3f : 1.0f);
                 const int join = jmax (2, (int) (widthMs * msToS));
-                int events = 0, lastHit = -100000;
+                const int tol = period > 0 ? jmax (3, (int) (0.06f * (float) period)) : 0;
+                int events = 0, lastHit = -100000, lastSkip = -100000, evStart = -1;
+                // A damaged sample at m disturbs the residual from m to m + order (inverse filter), so the
+                // hits of one event run past the damage: mark from the first hit, trimmed at the end.
+                auto flush = [&]
+                {
+                    if (! doMark || evStart < 0) return;
+                    const int lo = jmax (markLo, evStart - 2);
+                    const int hi = jmin (markHi, jmax (evStart + 3, lastHit + 3 - markTail));
+                    for (int m = lo; m <= hi; ++m) mark[(size_t) m] = 1;
+                };
                 for (int n = a; n < b; ++n)
                 {
-                    const float v = hp ? resid[(size_t) n] - resid[(size_t) (n - 1)] : resid[(size_t) n];
+                    const float v = sig (n, hp);
                     if (std::abs (v) <= thr) continue;
+                    if (n - lastSkip <= join) { lastSkip = n; continue; }   // rest of a rejected pulse
                     const bool joined = n - lastHit <= join;
-                    if (! joined) ++events;
-                    if (doMark)
+                    if (! joined && period > 0)
                     {
-                        const int lo = jmax (markLo, (joined ? lastHit : n) - 2), hi = jmin (markHi, n + 3);
-                        for (int m = lo; m <= hi; ++m) mark[(size_t) m] = 1;
+                        float vmax = 0.0f;
+                        for (int j = n; j < jmin (r1, n + join + 2); ++j) vmax = jmax (vmax, std::abs (sig (j, hp)));
+                        // a pulse train has pulses on both sides (a click has at most chance neighbours)
+                        const float periodic = jmin (peakNear (n - period, tol, hp), peakNear (n + period, tol, hp));
+                        if (vmax < ratio * periodic) { lastSkip = n; continue; }
                     }
+                    if (! joined) { flush(); ++events; evStart = n; }
                     lastHit = n;
                 }
+                flush();
                 return events;
             };
 
             // sensitivity 0..100 -> threshold in sigmas (the assistant uses the middle setting)
+            const float cs = s.clickOn ? s.clickSens : 50.0f, ca = s.crackleOn ? s.crackleAmount : 40.0f, ms = s.mouthOn ? s.mouthSens : 50.0f;
             const int nClick = (s.clickOn || analysing)
-                ? detect (juce::jmap (s.clickOn ? s.clickSens : 50.0f, 0.0f, 100.0f, 14.0f, 4.5f), s.clickOn ? s.clickWidthMs : 2.0f, false, s.clickOn) : 0;
+                ? detect (juce::jmap (cs, 0.0f, 100.0f, 14.0f, 4.5f), s.clickOn ? s.clickWidthMs : 2.0f, false, s.clickOn,
+                          juce::jmap (cs, 0.0f, 100.0f, 3.0f, 1.6f)) : 0;
             const int nCrackle = (s.crackleOn || analysing)
-                ? detect (juce::jmap (s.crackleOn ? s.crackleAmount : 40.0f, 0.0f, 100.0f, 7.0f, 3.0f), 0.25f, false, s.crackleOn) : 0;
+                ? detect (juce::jmap (ca, 0.0f, 100.0f, 7.0f, 3.0f), 0.25f, false, s.crackleOn,
+                          juce::jmap (ca, 0.0f, 100.0f, 2.5f, 1.4f)) : 0;
             const int nMouth = (s.mouthOn || analysing)
-                ? detect (juce::jmap (s.mouthOn ? s.mouthSens : 50.0f, 0.0f, 100.0f, 12.0f, 4.0f), s.mouthOn ? s.mouthWidthMs : 1.5f, true, s.mouthOn) : 0;
+                ? detect (juce::jmap (ms, 0.0f, 100.0f, 12.0f, 4.0f), s.mouthOn ? s.mouthWidthMs : 1.5f, true, s.mouthOn,
+                          juce::jmap (ms, 0.0f, 100.0f, 3.0f, 1.6f)) : 0;
 
             if (analysing) { sh.anClicks += nClick; sh.anCrackle += nCrackle; sh.anMouth += nMouth; }
             if (! anyClick) return;
@@ -400,13 +501,14 @@ namespace renske
             if (s.mouthOn)   addEvents (Shared::mMouth, nMouth);
 
             // ---- interpolate every marked run ----
+            const bool masked = true;
             int n = markLo;
             while (n < markHi)
             {
                 if (! mark[(size_t) n]) { ++n; continue; }
                 int e = n;
                 while (e < markHi && mark[(size_t) e] && e - n < maxInterp) ++e;
-                lsar (x, n, e);
+                if (! masked || ! lsar (x, n, e)) polyFill (x, n, e);
                 n = e + 1;
             }
         }
@@ -548,6 +650,12 @@ namespace renske
         std::vector<char> mark;
         std::vector<double> band, rhs;
         double A[order + 1] {};
+    public:
+        // tuning (public for the tests)
+        float periodicMin = 0.7f;    // waveform periodicity above which residual pulses count as voice
+        int markTail = 0;            // samples trimmed from the end of a detected event (0 = whole span)
+        int lsarMaxRun = 12;         // de-clip: longer runs get the smooth polynomial fill
+    private:
         struct Run { int start, end; float sign, level; };
         static constexpr int maxRuns = 256;
         Run runs[maxRuns] {};
@@ -570,8 +678,14 @@ namespace renske
             decim = jmax (1, (int) std::round (sr / 3000.0));
             dsr = sr / decim;
             for (auto& f : aa) { f.setLowpass (sr, 600.0); f.reset(); }
-            dbuf.assign ((size_t) (dsr * 1.0), 0.0f);
-            dpos = 0; dcount = 0; scanCount = 0;
+            dbuf.assign ((size_t) (dsr * 2.0), 0.0f);   // 2 s: ~0.5 Hz resolution, refined below
+            lin.assign (dbuf.size(), 0.0f);        // sized here: scan() runs on the audio thread
+            hann.clear();
+            hann.resize (dbuf.size());
+            for (size_t i = 0; i < hann.size(); ++i)
+                hann[i] = 0.5f - 0.5f * std::cos (juce::MathConstants<float>::twoPi * (float) i / (float) (hann.size() - 1));
+            dpos = 0; dcount = 0; scanCount = 0; scans = 0; evScans = 0; evFreq = 0.0;
+            for (auto& c : cut) c = 0.0;
             for (auto& ch : notch) for (auto& f : ch) f.reset();
             for (auto& f : hp) f.reset();
             freq = 50.0f; lastFreq = -1.0f; lastKey = {};
@@ -582,12 +696,13 @@ namespace renske
         float getFreq() const { return freq; }
         float getDetectedDb() const { return detDb; }
         float getDetectedFreq() const { return detFreq; }
+        float getContrast (int i) const { return contrast[(size_t) i]; }   // for tests
 
         void process (juce::AudioBuffer<float>& buf, const Settings& s, Shared& sh)
         {
             const int n = buf.getNumSamples(), nch = jmin (channels, buf.getNumChannels());
             const bool analysing = sh.analyse.load (std::memory_order_relaxed) != 0;
-            const bool needScan = (s.humOn && s.humBase == 0) || analysing;
+            const bool needScan = s.humOn || analysing;   // fixed 50/60 Hz is fine-tuned within ±0.5 Hz
 
             if (needScan)
             {
@@ -608,9 +723,16 @@ namespace renske
 
             if (s.humOn)
             {
-                if (s.humBase == 1) freq = 50.0f;
-                else if (s.humBase == 2) freq = 60.0f;
-                else if (detDb > 6.0f) freq += 0.5f * (detFreq - freq);
+                if (s.humBase == 0) { if (detDb > 6.0f) freq += 0.5f * (detFreq - freq); }
+                else
+                {
+                    // mains drifts and recordings run a little fast or slow: follow the hum near the chosen base
+                    const float base = s.humBase == 1 ? 50.0f : 60.0f;
+                    const float f = fineFreq (base);
+                    const float target = f > 0.0f ? f : base;
+                    if (std::abs (freq - base) > 1.0f) freq = base;
+                    freq += 0.5f * (target - freq);
+                }
             }
             sh.humFreq.store (freq, std::memory_order_relaxed);
             if (analysing) { sh.anHumDb.store (detDb); sh.anHumFreq.store (detFreq); }
@@ -620,6 +742,17 @@ namespace renske
                 return;
 
             updateFilters (s);
+            // per-harmonic depth from the evidence (3 dB above the surroundings: nothing, 12 dB: full),
+            // moved smoothly; harmonics above the scan range (> ~1.3 kHz) follow the strongest below
+            float evMax = 0.0f;
+            for (int k = 0; k < numNotches; ++k)
+            {
+                const bool known = freq * ((float) k + 1.5f) <= dsr * 0.45;
+                const float e = known ? evidence[(size_t) k] : evMax;
+                if (known) evMax = jmax (evMax, e);
+                const float w = evScans > 0 ? jlimit (0.0f, 1.0f, (e - 3.0f) / 9.0f) : 1.0f;
+                cut[k] += 0.05 * ((double) w * maxCut[k] - cut[k]);
+            }
 
             for (int c = 0; c < nch; ++c)
             {
@@ -627,15 +760,21 @@ namespace renske
                 auto w = wet;
                 for (int i = 0; i < n; ++i)
                 {
-                    float y = d[i];
-                    for (int k = 0; k < numNotches; ++k) y = notch[c][k].process (y);
+                    double yd = d[i];
+                    for (int k = 0; k < numNotches; ++k) yd -= cut[k] * notch[c][k].process (yd);
+                    float y = (float) yd;
                     if (s.humHpf) y = hp[c * 2 + 1].process (hp[c * 2].process (y));
                     const float g = w.getNextValue();
                     d[i] = d[i] + g * (y - d[i]);
                 }
             }
             wet.skip (n);
-            if (s.humOn) storeMax (sh.activity[Shared::mHum], s.humDepthDb);
+            if (s.humOn)
+            {
+                double cmax = 0.0;
+                for (int k = 0; k < numNotches; ++k) cmax = jmax (cmax, cut[k]);
+                storeMax (sh.activity[Shared::mHum], (float) (-20.0 * std::log10 (jmax (1.0e-3, 1.0 - cmax))));
+            }
         }
 
     private:
@@ -655,7 +794,8 @@ namespace renske
                 const double slope = nh > 1 ? (double) (k - 1) / (nh - 1) : 0.0;
                 const double depth = s.humDepthDb * (1.0 - 0.8 * s.humSlope * 0.01 * slope);
                 const double q = jmin (300.0, (double) s.humQ * k);   // same width in Hz on every harmonic
-                for (int c = 0; c < 2; ++c) notch[c][numNotches].setPeak (sr, f, q, -depth);
+                for (int c = 0; c < 2; ++c) notch[c][numNotches].set (sr, f, q);
+                maxCut[numNotches] = 1.0 - std::pow (10.0, -depth / 20.0);
                 ++numNotches;
             }
             for (int c = 0; c < 2; ++c)
@@ -688,30 +828,91 @@ namespace renske
                 for (int i = 0; i < n; ++i) hann[(size_t) i] = 0.5f - 0.5f * std::cos (juce::MathConstants<float>::twoPi * (float) i / (float) (n - 1));
             }
             for (int i = 0; i < n; ++i) lin[(size_t) i] = dbuf[(size_t) ((dpos + i) % n)] * hann[(size_t) i];
-            auto goertzel = [this] (const std::vector<float>&, int, double f, double) { return this->goertzel (f); };
-            // harmonic sum around 50 and 60 Hz; compare with the level between the harmonics
-            float best = 0.0f, bestF = 50.0f;
-            for (double base : { 50.0, 60.0 })
-                for (double f = base - 2.0; f <= base + 2.0; f += 0.1)
+            // For every candidate around 50 and 60 Hz: harmonic sum against the level between the
+            // harmonics. Mains hum stands still in frequency, a voice or an instrument moves: the
+            // contrast is averaged over ~5 s and the steadiest candidate wins (a held note at 122 Hz
+            // must not pass for 61 Hz hum).
+            if (scans == 0) { std::fill (contrast.begin(), contrast.end(), 0.0f); std::fill (level.begin(), level.end(), 0.0f); }
+            const float a = scans == 0 ? 1.0f : jmax (0.1f, 1.0f / (float) (scans + 1));
+            ++scans;
+            int bi = 0;
+            for (int i = 0; i < numCand; ++i)
+            {
+                const double f = (i < numCand / 2 ? 48.0 : 58.0) + 0.1 * (i % (numCand / 2));
+                float p = 0.0f, between = 0.0f;
+                for (int k = 1; k <= 3; ++k)
                 {
-                    float p = 0.0f;
-                    for (int k = 1; k <= 3; ++k) p += goertzel (dbuf, dpos, f * (double) k, dsr);
-                    if (p > best) { best = p; bestF = (float) f; }
+                    p += goertzel (f * (double) k);
+                    between += 0.5f * (goertzel (f * ((double) k + 0.5)) + goertzel (f * ((double) k - 0.5)));
                 }
-            float floor = 0.0f;
-            for (int k = 1; k <= 3; ++k)
-                floor += 0.5f * (goertzel (dbuf, dpos, bestF * ((float) k + 0.5f), dsr) + goertzel (dbuf, dpos, bestF * ((float) k - 0.5f), dsr));
-            detFreq = bestF;
-            detDb = powToDb (best) - powToDb (floor);
+                // contrast capped at 40 dB (pure hum has nothing between the harmonics)
+                const float c = powToDb (p + 1.0e-20f) - powToDb (between + 1.0e-4f * p + 1.0e-20f);
+                contrast[(size_t) i] += a * (c - contrast[(size_t) i]);
+                level[(size_t) i] += a * (powToDb (p + 1.0e-20f) - level[(size_t) i]);
+                if (contrast[(size_t) i] > contrast[(size_t) bi] + 0.01f) bi = i;
+            }
+            detFreq = candFreq (bi);
+            detDb = contrast[(size_t) bi];
+
+            // evidence of hum on every harmonic of the frequency in use: a notch only goes as deep as
+            // there is hum to take away, so a clean recording is (almost) left alone
+            const double f0 = freq;
+            if (std::abs (f0 - evFreq) > 0.3) { std::fill (evidence.begin(), evidence.end(), 0.0f); evScans = 0; evFreq = f0; }
+            const float ea = jmax (0.15f, 1.0f / (float) (evScans + 1));
+            ++evScans;
+            for (int k = 1; k <= maxHarm; ++k)
+            {
+                if (f0 * (k + 0.5) > dsr * 0.45) { evidence[(size_t) k - 1] = 0.0f; continue; }
+                const float p = goertzel (f0 * k);
+                const float between = 0.5f * (goertzel (f0 * (k + 0.5)) + goertzel (f0 * (k - 0.5)));
+                const float c = powToDb (p + 1.0e-20f) - powToDb (between + 1.0e-4f * p + 1.0e-20f);
+                evidence[(size_t) k - 1] += ea * (c - evidence[(size_t) k - 1]);
+            }
+        }
+
+        /** Precise frequency near candidate i: the peak of the averaged harmonic level within ±0.4 Hz,
+            refined between the 0.1 Hz grid points. */
+        float candFreq (int i) const
+        {
+            const int half = numCand / 2, off = i < half ? 0 : half, j0 = i - off;
+            int bj = j0;
+            for (int j = jmax (0, j0 - 4); j <= jmin (half - 1, j0 + 4); ++j)
+                if (level[(size_t) (off + j)] > level[(size_t) (off + bj)]) bj = j;
+            float f = (float) ((off == 0 ? 48.0 : 58.0) + 0.1 * bj);
+            if (bj > 0 && bj < half - 1)
+            {
+                const float a = level[(size_t) (off + bj - 1)], b = level[(size_t) (off + bj)], c = level[(size_t) (off + bj + 1)];
+                const float den = a - 2.0f * b + c;
+                if (den < 0.0f) f += 0.1f * jlimit (-0.5f, 0.5f, 0.5f * (a - c) / den);
+            }
+            return f;
+        }
+
+        /** Best hum frequency within ±0.5 Hz of base, or 0 when no clear hum is there. */
+        float fineFreq (float base) const
+        {
+            if (scans == 0) return 0.0f;
+            const int off = base < 55.0f ? 0 : numCand / 2;
+            int bi = -1;
+            for (int j = 15; j <= 25; ++j)   // 49.5 .. 50.5 (59.5 .. 60.5)
+                if (bi < 0 || contrast[(size_t) (off + j)] > contrast[(size_t) bi]) bi = off + j;
+            return contrast[(size_t) bi] > 3.0f ? candFreq (bi) : 0.0f;
         }
 
         double sr = 44100.0, dsr = 3000.0;
         int channels = 2, decim = 16, dpos = 0, dcount = 0, scanCount = 0, numNotches = 0;
         Biquad aa[2];
         std::vector<float> dbuf, lin, hann;
-        Biquad notch[2][maxHarm];
+        NarrowBand notch[2][maxHarm];
+        double cut[maxHarm] {}, maxCut[maxHarm] {};
+        std::array<float, maxHarm> evidence {};
+        double evFreq = 0.0;
+        int evScans = 0;
         Biquad hp[4];
         float freq = 50.0f, lastFreq = -1.0f, detDb = 0.0f, detFreq = 50.0f;
+        static constexpr int numCand = 82;   // 48.0 .. 52.0 and 58.0 .. 62.0 Hz in 0.1 Hz steps
+        std::array<float, numCand> contrast {}, level {};
+        int scans = 0;
         std::array<float, 6> lastKey {};
         juce::SmoothedValue<float> wet;
     };
@@ -842,12 +1043,19 @@ namespace renske
             frameDt = dt;
             auto vec = [this] (float v) { return std::vector<float> ((size_t) nBins, v); };
             gain = vec (1.0f);  tmpG = vec (1.0f);
+            powSm = vec (0.0f); powSm2 = vec (0.0f);              // sized here: no allocation on the audio thread
+            prefix.assign ((size_t) nBins + 1, 0.0);
             dnGain = vec (1.0f); dnSmooth = vec (0.0f); dnMin = vec (1.0e-6f); dnMinTmp = vec (1.0e-6f);
             dnProfile = vec (0.0f); learnAcc.assign ((size_t) nBins, 0.0);
             isoGain = vec (1.0f); isoFloor = vec (1.0e-6f); isoSmooth = vec (0.0f);
             rvGain = vec (1.0f); for (auto& p : rvHist) p.assign ((size_t) nBins, 0.0f);
             blGain = vec (1.0f); blNum = vec (0.0f); blDen = vec (1.0e-12f);
             rbGain = vec (1.0f);
+            crEnv = vec (0.0f); crQ = vec (0.0f); crMask = vec (0.0f); crValley = vec (-1.0f); crModel = vec (0.0f);
+            crGain = vec (1.0f); crSmooth = vec (0.0f); crPs = vec (0.0f); crPitchSm = vec (0.0f); crGapModel = vec (0.0f);
+            crSxx = vec (0.0f); crSyy = vec (0.0f); crSxyRe = vec (0.0f); crSxyIm = vec (0.0f);
+            for (int i = 0; i < hist; ++i) { f0Hist[i] = 0.0f; vHist[i] = 0.0f; levelHist[i] = 0.0f; }
+            crVa = 0.0f; crConsTime = 0.0f; crSlowE = 0.0f; crUnvTime = 0.0f; prevF0 = 0.0f;
             profileValid = false;
             minFrames = 0;
             psdInit = false;
@@ -1002,6 +1210,31 @@ namespace renske
                     else rp[(size_t) k] = 0.0f;
                 }
             }
+            // vocal pitch of the newest frame (the crowd module looks L frames ahead for voice activity)
+            if (settings.crowdOn || fade[Shared::mCrowd] > 0.0f || sh.analyse.load (std::memory_order_relaxed) != 0)
+            {
+                // a little time smoothing: noise fluctuations average out, held vocal harmonics stay
+                const auto& pn = pow[(size_t) slot];
+                for (int k = 0; k < nBins; ++k) crPitchSm[(size_t) k] += 0.5f * (pn[(size_t) k] - crPitchSm[(size_t) k]);
+                computeProminence (crPitchSm);
+                estimatePitch (f0Hist[slot], vHist[slot]);
+                // the smoothed spectrum keeps its shape while the sound dies away: require the current
+                // frame to still carry the energy
+                double eRaw = 0, eSm = 0;
+                for (int k = 2; k < nBins / 4; ++k) { eRaw += pn[(size_t) k]; eSm += crPitchSm[(size_t) k]; }
+                if (eRaw < 1.0e-11) vHist[slot] = 0.0f;
+                else vHist[slot] *= (float) jlimit (0.0, 1.0, 2.0 * eRaw / jmax (1.0e-20, eSm) - 0.2);
+                // level-based voice activity (safety net when no pitch is found, and early at onsets):
+                // clearly louder than the crowd's usual level between phrases. After 2 s without any pitch
+                // the louder sound is taken as crowd (applause after a song).
+                const float binHz = (float) sr / (float) N;
+                double eMid = 0;
+                for (int k = (int) (300 / binHz); k < jmin (nBins, (int) (4000 / binHz)); ++k) eMid += pn[(size_t) k];
+                const float thr = 4.0f - 2.0f * settings.crowdProtect * 0.01f + levelThrDb;
+                levelHist[slot] = (crSlowE > 1.0e-14f && crUnvTime < 2.0f)
+                                    ? jlimit (0.0f, 1.0f, (powToDb ((float) eMid + 1.0e-20f) - powToDb (crSlowE) - thr) / 4.0f) : 0.0f;
+            }
+            else { f0Hist[slot] = 0.0f; vHist[slot] = 0.0f; levelHist[slot] = 0.0f; }
             ++framesSeen;
             if (framesSeen <= L) return;
 
@@ -1103,6 +1336,10 @@ namespace renske
                 applyGain (dnGain, f);
                 storeMax (sh.activity[Shared::mDenoise], meanReduction (dnGain, f));
             }
+
+            // ---- Crowd / audience noise ----
+            if (const float f = fadeTo (Shared::mCrowd, s.crowdOn); f > 0.0f || analysing)
+                crowdFrame (nch, cs, P, f, analysing, sh);
 
             // ---- Dialogue isolate ----
             if (const float f = fadeTo (Shared::mIsolate, s.isolateOn); f > 0.0f)
@@ -1291,6 +1528,9 @@ namespace renske
                 }
             }
 
+           #ifdef RENSKE_DEBUG_TAP
+            if (dbgGainTap) dbgGainTap (framesSeen - 1 - L, gain);
+           #endif
             // ---- synthesis ----
             for (int c = 0; c < nch; ++c)
             {
@@ -1298,8 +1538,9 @@ namespace renske
                 std::copy (src.begin(), src.end(), frame.begin());
                 for (int k = 0; k < nBins; ++k)
                 {
-                    frame[(size_t) (2 * k)] *= gain[(size_t) k];
-                    frame[(size_t) (2 * k + 1)] *= gain[(size_t) k];
+                    const float g = settings.outputRemoved ? 1.0f - gain[(size_t) k] : gain[(size_t) k];
+                    frame[(size_t) (2 * k)] *= g;
+                    frame[(size_t) (2 * k + 1)] *= g;
                 }
                 fft->performRealOnlyInverseTransform (frame.data());
                 auto& o = outRing[c];
@@ -1309,6 +1550,356 @@ namespace renske
 
             // ---- spectrogram column ----
             pushColumn (P, sh);
+        }
+
+        //----------------------------------------------------------------------
+        // Crowd removal for vocal tracks.
+        //  - The vocal pitch is tracked per frame (harmonic prominence summation). Bins on the vocal's
+        //    harmonics are protected, so the voice itself passes unchanged.
+        //  - Between the harmonics the crowd is measured directly in every voiced frame (valleys), so
+        //    applause and shouts under the singing are caught at once, not after a delay.
+        //  - The valley estimate is capped by the crowd heard between phrases, so with a quiet room
+        //    nothing is taken from the voice (breath, vibrato smear).
+        //  - Between phrases the crowd model follows the background quickly and the gate removes it;
+        //    near the voice the model rises slowly and not at all on sibilant-shaped frames, so
+        //    consonants and tails survive. Frames clearly louder than the crowd count as voice even
+        //    without a pitch (safety net), so the gate never closes on the singer.
+        //  - With a real stereo recording, diffuse (uncorrelated L/R) energy also counts as crowd.
+
+        /** Spectral prominence in dB: power relative to a smoothed envelope that is wider than the
+            harmonic spacing. Noise gives ~0 dB, harmonics stand out. */
+        void computeProminence (const std::vector<float>& P)
+        {
+            if ((int) prefix.size() != nBins + 1) prefix.resize ((size_t) nBins + 1);
+            prefix[0] = 0.0;
+            for (int k = 0; k < nBins; ++k) prefix[(size_t) k + 1] = prefix[(size_t) k] + P[(size_t) k];
+            for (int k = 0; k < nBins; ++k)
+            {
+                const int w = jmin (64, jmax (6, (int) ((float) k * 0.15f)));
+                const int a = jmax (0, k - w), b = jmin (nBins - 1, k + w);
+                crEnv[(size_t) k] = (float) ((prefix[(size_t) b + 1] - prefix[(size_t) a]) / (b - a + 1));
+                crQ[(size_t) k] = jlimit (-30.0f, 30.0f, powToDb (P[(size_t) k] + 1.0e-20f) - powToDb (crEnv[(size_t) k] + 1.0e-20f));
+            }
+        }
+
+        /** Pitch by summed harmonic-minus-interharmonic prominence over candidates 80 Hz .. 1 kHz
+            (1/48 octave grid, parabolic refinement). Voicing 0..1 from the mean harmonic contrast. */
+        void estimatePitch (float& f0, float& voicing)
+        {
+            const float binHz = (float) sr / (float) N;
+            float best = -1.0e9f; int bi = -1;
+            for (int i = 0; i < numCand; ++i)
+            {
+                const float fc = candLo * std::pow (2.0f, (float) i / candPerOct);
+                const float sb = fc / binHz;
+                const int H = jmin (30, (int) (4500.0f / fc));
+                const int r = sb >= 4.0f ? 1 : 0;
+                float num = 0.0f, ws = 0.0f, w = 1.0f;
+                for (int h = 1; h <= H; ++h)
+                {
+                    const int kc = (int) std::lround ((float) h * sb);
+                    const float xv = ((float) h + 0.5f) * sb;
+                    const int kv0 = (int) xv, kv1 = kv0 + 1;
+                    if (kc + r >= nBins || kv1 >= nBins) break;
+                    float pk = crQ[(size_t) kc];
+                    for (int d = -r; d <= r; ++d) pk = jmax (pk, crQ[(size_t) (kc + d)]);
+                    const float fr = xv - (float) kv0;
+                    const float vl = crQ[(size_t) kv0] + fr * (crQ[(size_t) kv1] - crQ[(size_t) kv0]);
+                    num += w * (pk - vl);
+                    ws += w;
+                    w *= 0.92f;
+                }
+                float sc = ws > 0.0f ? num / ws : 0.0f;
+                // the lead voice moves smoothly: prefer candidates close to the last pitch
+                if (prevF0 > 0.0f && std::abs (std::log2 (fc / prevF0)) < 0.06f) sc += continuityDb;
+                candScore[(size_t) i] = sc;
+                if (sc > best) { best = sc; bi = i; }
+            }
+            if (bi < 0) { f0 = 0.0f; voicing = 0.0f; return; }
+            float delta = 0.0f;
+            if (bi > 0 && bi < numCand - 1)
+            {
+                const float a = candScore[(size_t) bi - 1], b = candScore[(size_t) bi], c = candScore[(size_t) bi + 1];
+                const float den = a - 2.0f * b + c;
+                if (den < 0.0f) delta = jlimit (-0.5f, 0.5f, 0.5f * (a - c) / den);
+            }
+            f0 = candLo * std::pow (2.0f, ((float) bi + delta) / candPerOct);
+            // contrast relative to the typical candidate: noise scores about the same everywhere
+            std::copy (candScore.begin(), candScore.end(), candTmp.begin());
+            std::nth_element (candTmp.begin(), candTmp.begin() + numCand / 2, candTmp.end());
+            const float contrast = best - candTmp[(size_t) numCand / 2];
+            voicing = jlimit (0.0f, 1.0f, (contrast - voiceOffDb) / voiceRangeDb);
+            lastPitchScore = contrast;
+            prevF0 = voicing > 0.3f ? f0 : 0.0f;
+        }
+
+        /** Level of the crowd under the voice relative to the model (measured in the valleys), used to
+            follow the crowd above the valley region while the voice sings. */
+        float crowdRho (float vc) const
+        {
+            double sv = 0, sm = 0;
+            for (int k = 0; k < nBins; ++k) if (crValley[(size_t) k] >= 0.0f) { sv += crValley[(size_t) k]; sm += crModel[(size_t) k]; }
+            return (sm > 1.0e-14 && vc > 0.3f) ? jlimit (rhoMin, 4.0f, (float) (sv / sm)) : 1.0f;
+        }
+
+        void crowdFrame (int nch, int cs, const std::vector<float>& P, float f, bool analysing, Shared& sh)
+        {
+            const auto& s = settings;
+            const float binHz = (float) sr / (float) N;
+            const float amt = s.crowdAmount * 0.01f, prot = s.crowdProtect * 0.01f;
+
+            // observed power: light smoothing in time and frequency (fewer random fluctuations)
+            for (int k = 0; k < nBins; ++k) crSmooth[(size_t) k] += 0.6f * (P[(size_t) k] - crSmooth[(size_t) k]);
+            smoothPower (crSmooth, crPs, 8.0f);
+
+            // voice activity: the centre frame, the look-ahead frames (pitch or level), and a hangover
+            // of 60..210 ms depending on the protection setting
+            const float f0c = f0Hist[cs], vc = vHist[cs];
+            float ahead = 0.0f;
+            for (int j = 0; j <= L; ++j) ahead = jmax (ahead, vHist[ringIndex (j)], levelHist[ringIndex (j)]);
+            crVa = jmax (ahead, crVa * std::exp (-frameDt / ((0.06f + 0.15f * prot) * hangScale)));
+
+            // crowd level reference for the level-based voice activity (see processFrame)
+            {
+                double eMid = 0;
+                for (int k = (int) (300 / binHz); k < jmin (nBins, (int) (4000 / binHz)); ++k) eMid += crPs[(size_t) k];
+                crUnvTime = vc < 0.3f ? crUnvTime + frameDt : 0.0f;
+                // crowd level reference: frozen while the voice is pitched, otherwise slowly up, quickly down
+                if (crSlowE <= 1.0e-14f) crSlowE = (float) eMid;
+                else if (vc < 0.3f) crSlowE += ((float) eMid > crSlowE ? (crUnvTime >= 2.0f ? 0.05f : 0.012f) : 0.15f) * ((float) eMid - crSlowE);
+            }
+            sh.vocalPitch.store (vc > 0.5f ? f0c : 0.0f);
+
+            // ---- harmonic mask and valley estimate (centre frame) ----
+            computeProminence (P);
+            float rho = 1.0f;
+            std::fill (crMask.begin(), crMask.end(), 0.0f);
+            std::fill (crValley.begin(), crValley.end(), -1.0f);
+            if (vc > 0.05f && f0c > 0.0f)
+            {
+                const float sb = f0c / binHz;
+                const int r2 = jmax (1, (int) (0.2f * sb));
+                const int hMax = jmin (maxHarm, (int) (jmin (9000.0f, (float) sr * 0.45f) / f0c));
+                const int wb = sb >= maskWideBins ? 2 : 1;              // full-protection half width (bins)
+                const float taperMax = sb >= maskTaperBins ? 0.42f * sb : 0.0f;   // never reach into the valley
+                int numPk = 0;
+                for (int h = 1; h <= hMax; ++h)
+                {
+                    const float x = (float) h * sb;
+                    const int kc = (int) std::lround (x);
+                    if (kc + r2 + 1 >= nBins) break;
+                    int kp = kc;
+                    for (int d = -r2; d <= r2; ++d) if (P[(size_t) (kc + d)] > P[(size_t) kp]) kp = kc + d;
+                    const int va0 = jlimit (0, nBins - 1, (int) std::lround (x - 0.5f * sb));
+                    const int va1 = jlimit (0, nBins - 1, (int) std::lround (x + 0.5f * sb));
+                    const float promDb = crQ[(size_t) kp] - 0.5f * (crQ[(size_t) va0] + crQ[(size_t) va1]);
+                    const float wph = jlimit (0.0f, 1.0f, (promDb - 2.0f) / 6.0f) * jmin (1.0f, vc * 2.0f);
+                    {
+                        // fractional peak position and level (parabolic in dB)
+                        float q = (float) kp, pv = P[(size_t) kp];
+                        if (kp > 0 && kp < nBins - 1)
+                        {
+                            const float a = powToDb (P[(size_t) kp - 1] + 1.0e-20f), b = powToDb (P[(size_t) kp] + 1.0e-20f),
+                                        c = powToDb (P[(size_t) kp + 1] + 1.0e-20f);
+                            const float den = a - 2.0f * b + c;
+                            if (den < 0.0f)
+                            {
+                                const float dl = jlimit (-0.5f, 0.5f, 0.5f * (a - c) / den);
+                                q += dl;
+                                const float g = dbToGain (b - 0.25f * (a - c) * dl);   // powToDb is 10*log10
+                                pv = g * g;
+                            }
+                        }
+                        pkBin[(size_t) numPk] = kp; pkPos[(size_t) numPk] = q; pkPow[(size_t) numPk] = pv;
+                        pkW[(size_t) numPk] = wph; ++numPk;
+                    }
+                }
+                // valleys between neighbouring harmonics (up to ~3.5 kHz, where vibrato does not smear them)
+                int numV = 0;
+                for (int i = 0; i + 1 < numPk; ++i)
+                {
+                    const float fm = 0.5f * (float) (pkBin[(size_t) i] + pkBin[(size_t) i + 1]) * binHz;
+                    if (fm > valleyMaxHz) break;
+                    const float q0 = pkPos[(size_t) i], q1 = pkPos[(size_t) i + 1];
+                    const int a = (int) std::ceil (q0 + 1.5f), b = (int) std::floor (q1 - 1.5f);
+                    if (b < a) continue;
+                    // the voice's own leakage into the valley: sine-window side lobes ~ 1/(4d^2-1),
+                    // widened by vibrato and breath towards the highs
+                    const float smear = leakScale * (1.0f + (fm / leakSmearHz) * (fm / leakSmearHz));
+                    double acc = 0;
+                    for (int k = a; k <= b; ++k)
+                    {
+                        const float d0 = (float) k - q0, d1 = q1 - (float) k;
+                        const float e0 = 1.0f / (4.0f * d0 * d0 - 1.0f), e1 = 1.0f / (4.0f * d1 * d1 - 1.0f);
+                        const float leak = smear * (pkPow[(size_t) i] * e0 * e0 + pkPow[(size_t) i + 1] * e1 * e1);
+                        acc += jmax (0.0f, crPs[(size_t) k] - leak);
+                    }
+                    const float v = (float) (acc / (b - a + 1));
+                    vPos[(size_t) numV] = 0.5f * (float) (a + b); vVal[(size_t) numV] = v; ++numV;
+                }
+                for (int i = 0; i + 1 < numV; ++i)
+                {
+                    const int k0 = (int) std::ceil (vPos[(size_t) i]), k1 = (int) std::floor (vPos[(size_t) i + 1]);
+                    const float l0 = std::log (vVal[(size_t) i] + 1.0e-20f), l1 = std::log (vVal[(size_t) i + 1] + 1.0e-20f);
+                    const float span = jmax (1.0e-3f, vPos[(size_t) i + 1] - vPos[(size_t) i]);
+                    for (int k = jmax (0, k0); k <= k1 && k < nBins; ++k)
+                        crValley[(size_t) k] = std::exp (l0 + (l1 - l0) * ((float) k - vPos[(size_t) i]) / span);
+                }
+                // the crowd under the voice can not be much louder than the crowd heard between phrases:
+                // with a quiet room nothing between the harmonics (breath, vibrato) is taken away
+                const float cap = dbToGain (9.0f - 6.0f * prot + capExtraDb);
+                for (int k = 0; k < nBins; ++k)
+                    if (crValley[(size_t) k] >= 0.0f)
+                        crValley[(size_t) k] = jmin (crValley[(size_t) k], cap * cap * crGapModel[(size_t) k]);
+
+                rho = crowdRho (vc);
+
+                // protect a harmonic only where it stands clearly above the crowd at that frequency;
+                // random crowd peaks that happen to sit on a harmonic position are not protected
+                for (int i = 0; i < numPk; ++i)
+                {
+                    const int kp = pkBin[(size_t) i];
+                    const float cl = crValley[(size_t) kp] >= 0.0f ? crValley[(size_t) kp] : crModel[(size_t) kp] * rho;
+                    const float snrDb = powToDb (pkPow[(size_t) i] + 1.0e-20f) - powToDb (cl + 1.0e-20f);
+                    const float w = pkW[(size_t) i] * jlimit (0.0f, 1.0f, (snrDb - 4.0f) / 6.0f);
+                    if (w <= 0.0f) continue;
+                    for (int d = -wb - 1; d <= wb + 1; ++d)
+                    {
+                        const int k = kp + d;
+                        if (k < 0 || k >= nBins) continue;
+                        const float ad = (float) std::abs (d);
+                        if (ad > (float) wb && ad > taperMax) continue;
+                        const float shape = ad <= (float) wb ? 1.0f : 0.5f;
+                        crMask[(size_t) k] = jmax (crMask[(size_t) k], w * shape);
+                    }
+                }
+            }
+
+            // ---- stereo: diffuse (uncorrelated) energy ----
+            bool useDiffuse = false;
+            if (nch > 1)
+            {
+                const auto& Ls = spec[0][(size_t) cs];
+                const auto& Rs = spec[1][(size_t) cs];
+                double sumD = 0, sumS = 0;
+                for (int k = 1; k < nBins; k += 3)
+                {
+                    const float dr = Ls[(size_t) (2 * k)] - Rs[(size_t) (2 * k)], di = Ls[(size_t) (2 * k + 1)] - Rs[(size_t) (2 * k + 1)];
+                    const float sr_ = Ls[(size_t) (2 * k)] + Rs[(size_t) (2 * k)], si = Ls[(size_t) (2 * k + 1)] + Rs[(size_t) (2 * k + 1)];
+                    sumD += dr * dr + di * di; sumS += sr_ * sr_ + si * si;
+                }
+                useDiffuse = sumD > sumS * 1.0e-4;   // not dual mono
+                for (int k = 0; k < nBins; ++k)
+                {
+                    const float lr = Ls[(size_t) (2 * k)], li = Ls[(size_t) (2 * k + 1)];
+                    const float rr = Rs[(size_t) (2 * k)], ri = Rs[(size_t) (2 * k + 1)];
+                    crSxx[(size_t) k] += 0.3f * (lr * lr + li * li - crSxx[(size_t) k]);
+                    crSyy[(size_t) k] += 0.3f * (rr * rr + ri * ri - crSyy[(size_t) k]);
+                    crSxyRe[(size_t) k] += 0.3f * (lr * rr + li * ri - crSxyRe[(size_t) k]);
+                    crSxyIm[(size_t) k] += 0.3f * (li * rr - lr * ri - crSxyIm[(size_t) k]);
+                }
+            }
+
+            // ---- frame type (for the model update) ----
+            // consonants (S, SJ, F, T) are unvoiced like the crowd, but they shift the spectrum towards the
+            // highs compared with the crowd's usual balance and rise above it there
+            double eLo = 0, eHi = 0, eTot = 0, cLo = 0, cHi = 0;
+            for (int k = (int) (300 / binHz); k < jmin (nBins, (int) (12000 / binHz)); ++k)
+            {
+                const float fr = (float) k * binHz;
+                eTot += crPs[(size_t) k];
+                if (fr < 2500.0f)      { eLo += crPs[(size_t) k]; cLo += crModel[(size_t) k]; }
+                else if (fr >= 3500.0f) { eHi += crPs[(size_t) k]; cHi += crModel[(size_t) k]; }
+            }
+            const float riseHiDb = powToDb ((float) eHi + 1.0e-20f) - powToDb ((float) cHi + 1.0e-20f);
+            const float tiltDb = (powToDb ((float) eHi + 1.0e-20f) - powToDb ((float) eLo + 1.0e-20f))
+                               - (powToDb ((float) cHi + 1.0e-20f) - powToDb ((float) cLo + 1.0e-20f));
+            const bool unvoiced = vc < 0.3f;
+            const bool consonantLike = unvoiced && riseHiDb > 4.0f + 4.0f * (1.0f - prot) && tiltDb > 3.0f;
+            // a consonant is short: anything that stays like this for longer is crowd (applause, hiss)
+            crConsTime = consonantLike ? crConsTime + frameDt : 0.0f;
+            const bool consonant = consonantLike && crConsTime < 0.25f;
+            const float consonantHz = 2800.0f;
+
+            // ---- crowd estimate and gain ----
+            const float alpha = 0.6f + 2.0f * amt;
+            const float depth = s.crowdDepthDb * (1.0f - 0.6f * prot * jmin (1.0f, crVa));
+            const float floorG = dbToGain (-depth);
+            const float relCoef = 1.0f - std::exp (-frameDt / jmax (0.005f, s.crowdReleaseMs * 0.001f));
+            // between phrases (well past the hangover) everything that is not a consonant is crowd
+            const float gateW = unvoiced ? amt * jlimit (0.0f, 1.0f, (0.6f - crVa) / 0.5f) : 0.0f;
+            // (tuned on real vocals: 3x the long-term minimum at the default protection)
+            const float floorRefEff = floorRef * (1.5f - prot) / 0.9f;
+            for (int k = 0; k < nBins; ++k)
+            {
+                const float ps = jmax (1.0e-20f, crPs[(size_t) k]);
+                const float vval = crValley[(size_t) k];
+                float c = crModel[(size_t) k] * (vval < 0.0f ? 1.0f + jmin (1.0f, vc) * (rho - 1.0f) : 1.0f);
+                if (vval >= 0.0f) c = vc * vval + (1.0f - vc) * c;
+                if (useDiffuse && crMask[(size_t) k] < 0.5f)
+                {
+                    const float den = std::sqrt (crSxx[(size_t) k] * crSyy[(size_t) k]);
+                    const float coh = den > 1.0e-20f ? jmin (1.0f, std::sqrt (crSxyRe[(size_t) k] * crSxyRe[(size_t) k]
+                                                                             + crSxyIm[(size_t) k] * crSxyIm[(size_t) k]) / den) : 1.0f;
+                    c = jmax (c, amt * (1.0f - coh) * ps);
+                }
+                // a crowd that is there all the time also shows in the long-term minimum of the signal
+                if (floorRefEff > 0.0f) c = jmax (c, floorRefEff * 4.0f * dnMin[(size_t) k]);   // independent of minBias
+                const float fr = (float) k * binHz;
+                const bool sib = consonant && fr >= consonantHz;
+                if (! sib) c = jmax (c, gateW * ps);
+
+                float g = std::sqrt (jmax (0.0f, 1.0f - alpha * c / ps));
+                g = jmax (g, floorG);
+                g = jmax (g, (maskFloorBase + (1.0f - maskFloorBase) * prot) * crMask[(size_t) k]);
+                tmpG[(size_t) k] = g;
+
+                // model update
+                float target = ps, a;
+                if (vval >= 0.0f && vc > 0.5f) { target = vval; a = target > crModel[(size_t) k] ? 0.25f : 0.4f; }
+                else if (unvoiced)              a = sib ? (target < crModel[(size_t) k] ? 0.4f : 0.0f)
+                                                  : crVa > 0.3f ? (target < crModel[(size_t) k] ? 0.4f : 0.03f) : 0.3f;
+                else                            a = target < crModel[(size_t) k] ? 0.15f : 0.0f;   // voiced: the voice is not crowd
+                crModel[(size_t) k] += a * (target - crModel[(size_t) k]);
+                if (unvoiced && ! sib && crVa < gapVaMax)
+                    crGapModel[(size_t) k] += (ps < crGapModel[(size_t) k] ? 0.3f : 0.1f) * (ps - crGapModel[(size_t) k]);
+            }
+
+            if (analysing)
+            {
+                // a crowd is still there 0.4 s into a pause (room reverb has died away by then), well
+                // above the steady noise floor and not far below the voice
+                // and it moves (cheers, claps): its level fluctuates from frame to frame, steady hiss does not
+                if (vc > 0.5f) { sh.anVoiced++; voiceLevel = jmax (voiceLevel, (float) eTot); }
+                voiceLevel *= std::exp (-frameDt / 5.0f);
+                double eRaw = 0;
+                for (int k = (int) (300 / binHz); k < jmin (nBins, (int) (8000 / binHz)); ++k) eRaw += P[(size_t) k];
+                const float eDb = powToDb ((float) eRaw + 1.0e-20f);
+                flux += 0.1f * (std::abs (eDb - lastEDb) - flux);
+                lastEDb = eDb;
+                if (crUnvTime > 0.4f && flux > crowdFluxDb && ! consonantLike
+                    && eDb > powToDb (voiceLevel + 1.0e-20f) - 30.0f)
+                    sh.anCrowd++;
+            }
+            if (f <= 0.0f) return;
+
+            const float relNow = relCoef + (voicedFast - relCoef) * jlimit (0.0f, 1.0f, vc * 2.0f);
+            for (int k = 0; k < nBins; ++k)
+            {
+                const float g = tmpG[(size_t) k];
+                // while the voice sings the harmonics move (vibrato, glides): follow them quickly; the
+                // release time applies when the voice stops (tails)
+                crGain[(size_t) k] += (g > crGain[(size_t) k] ? 0.75f : relNow) * (g - crGain[(size_t) k]);
+                gain[(size_t) k] *= 1.0f + f * (crGain[(size_t) k] - 1.0f);
+            }
+            double acc = 0, w = 0;
+            for (int k = 2; k < nBins; k += 2)
+            {
+                const double e = P[(size_t) k];
+                const double g = 1.0f + f * (crGain[(size_t) k] - 1.0f);
+                acc += e * g * g; w += e;
+            }
+            storeMax (sh.activity[Shared::mCrowd], w > 1.0e-14 ? (float) jmax (0.0, -10.0 * std::log10 (jmax (1.0e-10, acc / w))) : 0.0f);
         }
 
         void updateNoiseFloor (const std::vector<float>& P)
@@ -1429,7 +2020,7 @@ namespace renske
         std::vector<float> subMinAll;
         int subSlot = 0;
     public:
-        float minBias = 4.0f;
+        float minBias = 2.0f;    // tuned on real vocals (4 over-subtracted held notes)
     private:
         std::vector<double> learnAcc;
         int learnFrames = 0, minFrames = 0;
@@ -1443,6 +2034,26 @@ namespace renske
         std::vector<float> noiseHistDb;
         float breathGain = 1.0f, voicePeak = 1.0e-6f, essGr = 0.0f;
         float fade[Shared::numModules] {};
+
+        // crowd module
+        static constexpr float candLo = 80.0f, candPerOct = 48.0f;
+        static constexpr int numCand = 176;          // 80 Hz .. ~1 kHz
+        static constexpr int maxHarm = 120;
+        std::array<float, numCand> candScore {}, candTmp {};
+        std::array<int, maxHarm + 1> pkBin {};
+        std::array<float, maxHarm + 1> pkPow {}, pkPos {}, pkW {}, vPos {}, vVal {};
+        std::vector<float> crEnv, crQ, crMask, crValley, crModel, crGain, crSmooth, crPs, crPitchSm, crGapModel;
+        std::vector<float> crSxx, crSyy, crSxyRe, crSxyIm;
+        float f0Hist[hist] {}, vHist[hist] {}, levelHist[hist] {};
+        float crVa = 0.0f, crConsTime = 0.0f, prevF0 = 0.0f, crSlowE = 0.0f, crUnvTime = 0.0f, voiceLevel = 0.0f, flux = 0.0f, lastEDb = -120.0f;
+    public:
+        // tuning (public for the test harness)
+        float voiceOffDb = 5.0f, voiceRangeDb = 4.0f, continuityDb = 1.5f, maskWideBins = 10.0f, maskTaperBins = 0.0f, maskFloorBase = 0.5f, voicedFast = 0.5f, rhoMin = 0.7f, capExtraDb = 0.0f, floorRef = 3.0f, crowdFluxDb = 0.3f, gapVaMax = 0.5f, levelThrDb = 0.0f, hangScale = 1.0f, leakScale = 2.0f, leakSmearHz = 1000.0f, valleyMaxHz = 3500.0f;
+       #ifdef RENSKE_DEBUG_TAP
+        std::function<void (int, const std::vector<float>&)> dbgGainTap;
+       #endif
+        float lastPitchScore = 0.0f;
+    private:
         std::array<int, Shared::numBands + 1> bandEdge {};
     };
 }

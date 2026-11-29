@@ -11,6 +11,7 @@ namespace
     String hzText (float v, int)   { return v < 1000.0f ? String (roundToInt (v)) + " Hz" : String (v / 1000.0f, 2) + " kHz"; }
     String msText (float v, int)   { return String (v, 2) + " ms"; }
     String secText (float v, int)  { return String (v, 2) + " s"; }
+    String msRoundText (float v, int) { return String (roundToInt (v)) + " ms"; }
     String qText (float v, int)    { return String (v, 1); }
 
     NormalisableRange<float> skewed (float lo, float hi, float interval, float centre)
@@ -51,6 +52,7 @@ AudioProcessorValueTreeState::ParameterLayout RenskeProcessor::createLayout()
     fl (out, "Output", NormalisableRange<float> (-24.0f, 12.0f, 0.1f), 0.0f, dbText, "dB");
     fl (mix, "Mix", pct, 100.0f, pctText, "%");
     onOff (delta, "Kun fjernet lyd");
+    onOff (lowLat, "Lav forsinkelse");
 
     // de-clip
     onOff (dcOn, "De-clip");
@@ -90,7 +92,7 @@ AudioProcessorValueTreeState::ParameterLayout RenskeProcessor::createLayout()
 
     // de-noise
     onOff (dnOn, "De-noise");
-    choice (dnSrc, "De-noise kilde", { "Adaptiv", "Lært profil" }, 0);
+    choice (dnSrc, "De-noise kilde", { "Adaptiv", String (CharPointer_UTF8 ("Lært profil")) }, 0);
     choice (dnType, "De-noise type", { "Generell", "Tale", "Gitar" }, 0);
     fl (dnRed, "De-noise demping", NormalisableRange<float> (0.0f, 40.0f, 0.1f), 12.0f, dbText, "dB");
     fl (dnThr, "De-noise terskel", NormalisableRange<float> (-10.0f, 20.0f, 0.1f), 0.0f, dbText, "dB");
@@ -127,6 +129,13 @@ AudioProcessorValueTreeState::ParameterLayout RenskeProcessor::createLayout()
     fl (rbOther, "Rebalanse resten", rbRange, 0.0f, dbText, "dB");
     fl (rbSep, "Rebalanse separasjon", pct, 50.0f, pctText, "%");
 
+    // crowd / audience noise (added in 1.1 – new IDs only, existing ones unchanged)
+    onOff (pbOn, "Publikum");
+    fl (pbAmt, "Publikum mengde", pct, 70.0f, pctText, "%");
+    fl (pbMax, "Publikum maks demping", NormalisableRange<float> (0.0f, 40.0f, 0.1f), 24.0f, dbText, "dB");
+    fl (pbProt, "Publikum vokalvern", pct, 60.0f, pctText, "%");
+    fl (pbRel, "Publikum slipp", skewed (20.0f, 500.0f, 1.0f, 120.0f), 120.0f, msRoundText, "ms");
+
     return { ps.begin(), ps.end() };
 }
 
@@ -137,10 +146,6 @@ RenskeProcessor::RenskeProcessor()
                           .withInput ("Sidechain", AudioChannelSet::stereo(), false)),
       apvts (*this, nullptr, "Renske", createLayout())
 {
-    for (auto* prm : getParameters())
-        if (auto* r = dynamic_cast<RangedAudioParameter*> (prm))
-            params[r->getParameterID()] = apvts.getRawParameterValue (r->getParameterID());
-
     presets = std::make_unique<sbaudio::PresetManager> (apvts, "Renske", ".renskepreset",
                                                         renske::factoryPresets(),
                                                         Array<Identifier> { profileId, profileBinsId });
@@ -165,12 +170,23 @@ void RenskeProcessor::prepareToPlay (double sampleRate, int samplesPerBlock)
     sr = sampleRate;
     const int nch = jmax (1, getMainBusNumOutputChannels());
     clickStage.prepare (sr, nch);
+    clickStageLow.prepare (sr, nch, true);
     humStage.prepare (sr, nch);
     plosiveStage.prepare (sr, nch);
     spectral.prepare (sr, nch);
-    latency = clickStage.getLatency() + spectral.getLatency();
-    dryDelay.prepare (latency, nch);
+    // both delay lines are sized for the normal (longest) path; low latency uses part of them
+    dryDelay.prepare (clickStage.getLatency() + spectral.getLatency(), nch);
+    soloAlign.prepare (clickStage.getLatency(), nch);
     dry.setSize (2, jmax (1, samplesPerBlock), false, false, true);
+    scratch.setSize (2, jmax (1, samplesPerBlock), false, false, true);
+
+    lowActive = p (ParamIDs::lowLat) > 0.5f;
+    soloActive = soloModule.load();
+    pathGain = 1.0f;
+    latency = lowActive ? clickStageLow.getLatency() : clickStage.getLatency() + spectral.getLatency();
+    dryDelay.setDelay (latency);
+    soloAlign.setDelay ((lowActive ? clickStageLow : clickStage).getLatency());
+    latencyNow = latency;
     setLatencySamples (latency);
 
     outGain.reset (sr, 0.05);   outGain.setCurrentAndTargetValue (renske::dbToGain (p (ParamIDs::out)));
@@ -211,6 +227,8 @@ renske::Settings RenskeProcessor::readSettings() const
     s.essOn = on (dsOn);     s.essMode = (int) p (dsMode);  s.essThrDb = p (dsThr);  s.essFreq = p (dsFreq);  s.essMaxDb = p (dsMax);
     s.rebalOn = on (rbOn);   s.rebalVox = p (rbVox);  s.rebalBass = p (rbBass);  s.rebalPerc = p (rbPerc);
     s.rebalOther = p (rbOther);  s.rebalSep = p (rbSep);
+    s.crowdOn = on (pbOn);   s.crowdAmount = p (pbAmt);  s.crowdDepthDb = p (pbMax);  s.crowdProtect = p (pbProt);
+    s.crowdReleaseMs = p (pbRel);
     return s;
 }
 
@@ -261,6 +279,14 @@ void RenskeProcessor::processBlock (AudioBuffer<float>& buffer, MidiBuffer&)
         if (shared.anSeconds.load() >= analysisSeconds) shared.analyse = 0;
     }
 
+    // ---- low latency / solo changes: fade out, switch, fade in (no clicks, no stale audio) ----
+    const bool wantLow = p (ParamIDs::lowLat) > 0.5f;
+    const int wantSolo = soloModule.load();
+    const bool pending = wantLow != lowActive.load() || wantSolo != soloActive;
+    if (pending && pathGain <= 0.0f) { applyPathChange(); }
+    const float fadeStep = 1.0f / (0.01f * (float) sr);
+    const bool fadeOut = wantLow != lowActive.load() || wantSolo != soloActive;
+
     // dry copy (delayed by the full latency)
     if (dry.getNumSamples() < n) dry.setSize (2, n, false, false, true);
     for (int c = 0; c < nch; ++c) dry.copyFrom (c, 0, main, c, 0, n);
@@ -270,13 +296,75 @@ void RenskeProcessor::processBlock (AudioBuffer<float>& buffer, MidiBuffer&)
         dryDelay.advance();
     }
 
+    if (scratch.getNumSamples() < n) scratch.setSize (2, n, false, false, true);
+    auto& ck = lowActive.load() ? clickStageLow : clickStage;
+    const bool low = lowActive.load();
+
+    // input delayed by the click stage (for solo of de-clip / de-click / de-crackle / mouth clicks)
+    for (int i = 0; i < n; ++i)
+    {
+        for (int c = 0; c < nch; ++c) scratch.setSample (c, i, soloAlign.process (c, main.getSample (c, i)));
+        soloAlign.advance();
+    }
+
+    // settings for the spectral stage when only its analysis (assistant, spectrogram) is wanted
+    auto noSpectral = [] (renske::Settings t)
+    {
+        t.bleedOn = t.denoiseOn = t.isolateOn = t.reverbOn = t.breathOn = t.essOn = t.rebalOn = t.crowdOn = false;
+        return t;
+    };
+    const renske::Settings off = onlyModule (s, -1);
+
     // ---- chain ----
-    clickStage.process (main, s, shared);
-    if (s.declipOn)
-        main.applyGain (renske::dbToGain (s.declipGainDb));
-    humStage.process (main, s, shared);
-    plosiveStage.process (main, s, shared);
-    spectral.process (main, side, numSide, s, shared);
+    if (soloActive < 0)
+    {
+        ck.process (main, s, shared);
+        if (s.declipOn)
+            main.applyGain (renske::dbToGain (s.declipGainDb));
+        humStage.process (main, s, shared);
+        plosiveStage.process (main, s, shared);
+        if (! low)
+            spectral.process (main, side, numSide, s, shared);
+        else
+        {
+            // low latency: the spectral modules are off; the stage still runs on a copy so the
+            // spectrogram and the assistant keep working (its output is not used)
+            for (int c = 0; c < nch; ++c) scratch.copyFrom (c, 0, main, c, 0, n);
+            spectral.process (scratch, side, numSide, noSpectral (s), shared);
+        }
+    }
+    else
+    {
+        // solo: only what this module removes, at the same latency as the full chain
+        const int m = soloActive;
+        const auto so = onlyModule (s, m);
+        if (m <= renske::Shared::mMouth)
+        {
+            ck.process (main, so, shared);
+            for (int c = 0; c < nch; ++c)
+                for (int i = 0; i < n; ++i) main.setSample (c, i, scratch.getSample (c, i) - main.getSample (c, i));
+        }
+        else
+        {
+            ck.process (main, off, shared);
+            if (m == renske::Shared::mHum || m == renske::Shared::mPlosive)
+            {
+                for (int c = 0; c < nch; ++c) scratch.copyFrom (c, 0, main, c, 0, n);
+                if (m == renske::Shared::mHum) humStage.process (main, so, shared);
+                else                           plosiveStage.process (main, so, shared);
+                for (int c = 0; c < nch; ++c)
+                    for (int i = 0; i < n; ++i) main.setSample (c, i, scratch.getSample (c, i) - main.getSample (c, i));
+            }
+        }
+        if (! low)
+        {
+            auto ss = isSpectral (m) ? so : off;
+            ss.outputRemoved = isSpectral (m);
+            spectral.process (main, side, numSide, ss, shared);
+        }
+        else if (isSpectral (m))
+            main.clear();   // spectral modules do not run with low latency
+    }
 
     // new learned profile -> keep a copy for the state
     if (const int v = shared.profileVersion.load(); v != seenProfileVersion)
@@ -295,20 +383,60 @@ void RenskeProcessor::processBlock (AudioBuffer<float>& buffer, MidiBuffer&)
     mixGain.setTargetValue (p (ParamIDs::mix) * 0.01f);
     deltaGain.setTargetValue (p (ParamIDs::delta) > 0.5f ? 1.0f : 0.0f);
     float outPk = 0.0f;
+    const bool soloOut = soloActive >= 0;
     for (int i = 0; i < n; ++i)
     {
         const float g = outGain.getNextValue(), m = mixGain.getNextValue(), dl = deltaGain.getNextValue();
+        pathGain = fadeOut ? jmax (0.0f, pathGain - fadeStep) : jmin (1.0f, pathGain + fadeStep);
         for (int c = 0; c < nch; ++c)
         {
             const float d = dry.getSample (c, i), w = main.getSample (c, i);
-            const float mixed = d + m * (w - d);
-            const float removed = d - w;
-            const float y = (mixed + dl * (removed - mixed)) * g;
+            float y;
+            if (soloOut) y = w * g;   // already "removed only" for one module
+            else
+            {
+                const float mixed = d + m * (w - d);
+                const float removed = d - w;
+                y = (mixed + dl * (removed - mixed)) * g;
+            }
+            y *= pathGain;
             main.setSample (c, i, y);
             outPk = jmax (outPk, std::abs (y));
         }
     }
     renske::storeMax (meterOut, outPk);
+}
+
+void RenskeProcessor::applyPathChange()
+{
+    // called from processBlock while the output is faded out
+    const bool wantLow = p (ParamIDs::lowLat) > 0.5f;
+    if (wantLow != lowActive.load())
+    {
+        lowActive = wantLow;
+        clickStage.reset();
+        clickStageLow.reset();
+        spectral.reset();
+        latency = wantLow ? clickStageLow.getLatency() : clickStage.getLatency() + spectral.getLatency();
+        dryDelay.setDelay (latency);
+        soloAlign.setDelay ((wantLow ? clickStageLow : clickStage).getLatency());
+        latencyNow = latency;
+        triggerAsyncUpdate();   // tell the host on the message thread
+    }
+    soloActive = soloModule.load();
+}
+
+renske::Settings RenskeProcessor::onlyModule (const renske::Settings& in, int m)
+{
+    using M = renske::Shared;
+    auto s = in;
+    s.declipOn  = m == M::mDeclip;   s.clickOn = m == M::mClick;    s.crackleOn = m == M::mCrackle;
+    s.mouthOn   = m == M::mMouth;    s.humOn   = m == M::mHum;      s.plosiveOn = m == M::mPlosive;
+    s.bleedOn   = m == M::mBleed;    s.denoiseOn = m == M::mDenoise; s.isolateOn = m == M::mIsolate;
+    s.reverbOn  = m == M::mReverb;   s.breathOn = m == M::mBreath;  s.essOn = m == M::mEss;
+    s.rebalOn   = m == M::mRebal;    s.crowdOn = m == M::mCrowd;
+    s.outputRemoved = false;
+    return s;
 }
 
 //==============================================================================
@@ -365,9 +493,17 @@ std::vector<renske::Suggestion> RenskeProcessor::makeSuggestions() const
         list.push_back ({ txt ("Popp/vind: ") + String (a.anPlosives.load()) + txt (" basstøt. Slår på De-plosive."),
                          { { plOn, 1 }, { plSens, 50.0f } } });
 
+    // crowd: a voice with pitch, and a background that moves well above the steady noise floor
+    const float voicedShare = (float) a.anVoiced.load() / (float) frames;
+    const float crowdShare = (float) a.anCrowd.load() / (float) frames;
+    const bool crowd = voicedShare > 0.1f && crowdShare > 0.04f;   // crowd counted only in longer pauses (steady hiss and clean vocals give ~0)
+    if (crowd)
+        list.push_back ({ txt ("Publikum: levende bakgrunn (jubel, applaus, prat) rundt stemmen. Slår på Publikum."),
+                         { { pbOn, 1 }, { pbAmt, crowdShare > 0.25f ? 80.0f : 65.0f }, { pbMax, 24.0f }, { pbProt, 60.0f } } });
+
     const float noiseDb = a.anNoiseDb.load(), sigDb = a.anSignalDb.load();
     const float snr = sigDb - noiseDb;
-    if (noiseDb > -78.0f && snr < 55.0f)
+    if (! crowd && noiseDb > -78.0f && snr < 55.0f)
     {
         const float red = jlimit (6.0f, 20.0f, (55.0f - snr) * 0.45f + 6.0f);
         list.push_back ({ txt ("Støy: grunnstøy ca. ") + String (roundToInt (noiseDb)) + txt (" dBFS, ") + String (roundToInt (snr))

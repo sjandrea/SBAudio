@@ -16,7 +16,7 @@ namespace renske
     };
 }
 
-class RenskeProcessor : public juce::AudioProcessor
+class RenskeProcessor : public juce::AudioProcessor, private juce::AsyncUpdater
 {
 public:
     RenskeProcessor();
@@ -69,15 +69,32 @@ public:
     std::vector<renske::Suggestion> makeSuggestions() const;
     void applySuggestions (const std::vector<renske::Suggestion>&);
 
-    int getTotalLatency() const { return latency; }
+    int getTotalLatency() const { return latencyNow.load(); }
+    bool isLowLatency() const { return lowActive.load(); }
+
+    /** Monitoring: listen only to what one module removes (index from Shared::Module, -1 = off).
+        Not saved and not automatable: the editor resets it when it closes. */
+    std::atomic<int> soloModule { -1 };
+    static bool isSpectral (int module) { return module >= renske::Shared::mBleed; }   // De-bleed .. Publikum
 
 private:
     static juce::AudioProcessorValueTreeState::ParameterLayout createLayout();
     renske::Settings readSettings() const;
-    float p (const char* id) const { return params.at (id)->load(); }
+    // StringRef lookup: no String is built (and nothing is allocated) on the audio thread
+    float p (const char* id) const { return apvts.getRawParameterValue (id)->load(); }
     void setParam (const juce::String& id, float plainValue);
 
-    renske::ClickStage clickStage;
+    void handleAsyncUpdate() override { setLatencySamples (latencyNow.load()); }
+    void applyPathChange();
+    static renske::Settings onlyModule (const renske::Settings&, int module);
+
+    renske::ClickStage clickStage, clickStageLow;
+    renske::DelayLine soloAlign;                 // input delayed by the click stage (solo of its modules)
+    juce::AudioBuffer<float> scratch;            // analysis copy / solo "before"
+    std::atomic<int> latencyNow { 0 };
+    std::atomic<bool> lowActive { false };
+    int soloActive = -1;
+    float pathGain = 1.0f;                       // short fade when low latency or solo changes
     renske::HumStage humStage;
     renske::PlosiveStage plosiveStage;
     renske::SpectralStage spectral;
@@ -87,7 +104,6 @@ private:
     int latency = 0;
     double sr = 44100.0;
 
-    std::map<juce::String, std::atomic<float>*> params;
 
     // noise profile handover (message thread <-> audio thread)
     juce::SpinLock profileLock;

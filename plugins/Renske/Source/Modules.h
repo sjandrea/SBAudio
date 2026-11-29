@@ -9,6 +9,7 @@ namespace ParamIDs
     inline constexpr const char* out   = "out";
     inline constexpr const char* mix   = "mix";
     inline constexpr const char* delta = "delta";
+    inline constexpr const char* lowLat = "lowlat";   // added in 1.1
 
     // de-clip
     inline constexpr const char* dcOn = "dc_on", *dcMode = "dc_mode", *dcThr = "dc_thr", *dcGain = "dc_gain";
@@ -37,6 +38,8 @@ namespace ParamIDs
     // rebalance
     inline constexpr const char* rbOn = "rb_on", *rbVox = "rb_vox", *rbBass = "rb_bass", *rbPerc = "rb_perc",
                                  *rbOther = "rb_other", *rbSep = "rb_sep";
+    // crowd / audience noise on vocals
+    inline constexpr const char* pbOn = "pb_on", *pbAmt = "pb_amt", *pbMax = "pb_max", *pbProt = "pb_prot", *pbRel = "pb_rel";
 }
 
 namespace renske
@@ -84,8 +87,13 @@ namespace renske
             { Shared::mDenoise, "De-noise", "SPEKTRAL",
               "Fjerner sus, vifte- og romstøy. ADAPTIV følger støyen selv; LÆRT PROFIL bruker et støyavtrykk du lærer inn fra et parti med bare støy.",
               dnOn, { dnSrc, dnType, dnRed, dnThr, dnSmooth }, false },
+            { Shared::mCrowd, "Publikum", "SPEKTRAL",
+              "Fjerner publikumsstøy (jubel, applaus, prat, allsang) fra vokalspor uten å røre stemmen. Følger tonehøyden og beskytter "
+              "overtonene, fjerner publikum mellom dem og mellom frasene, og skåner S-lyder og pust i frasene.",
+              pbOn, { pbAmt, pbMax, pbProt, pbRel }, false },
             { Shared::mIsolate, "Dialog-isolering", "SPEKTRAL",
-              "Holder på stemmen og skrur ned alt annet (trafikk, publikum, rom). Klassisk signalbehandling – best når stemmen er tydelig over bakgrunnen.",
+              "Holder på stemmen og skrur ned alt annet (trafikk, rom, bakgrunn). Klassisk signalbehandling – best når stemmen er tydelig over "
+              "bakgrunnen. For sang med publikum: bruk heller Publikum, som endrer stemmen mindre.",
               isOn, { isAmt, isBg }, false },
             { Shared::mReverb, "De-reverb", "SPEKTRAL",
               "Demper romklang i opptaket. Etterklang-tiden bør omtrent tilsvare rommet (kort for små rom, lang for kirker og haller).",
