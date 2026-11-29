@@ -31,6 +31,14 @@ else
 fi
 CONFIG="${2:-Release}"
 
+# Plugins can prepare generated resources before configuring (e.g. Delta's Core ML model):
+# plugins/<Navn>/tools/prepare.sh is run if it exists.
+for n in "${NAMES[@]}"; do
+  if [ -x "plugins/$n/tools/prepare.sh" ]; then
+    "plugins/$n/tools/prepare.sh"
+  fi
+done
+
 cmake -S . -B build -DCMAKE_BUILD_TYPE="$CONFIG" -DSBAUDIO_ONLY=
 
 TARGETS=()
@@ -39,6 +47,27 @@ for n in "${NAMES[@]}"; do
   TARGETS+=("${n}_AU" "${n}_VST3")
 done
 cmake --build build --config "$CONFIG" --target "${TARGETS[@]}" -j "$(sysctl -n hw.ncpu)"
+
+# Tester: plugins med en tests/-mappe får <Navn>Tests. Bygget stopper hvis en test feiler.
+# Hopp over med SBAUDIO_NO_TESTS=1.
+if [ -z "${SBAUDIO_NO_TESTS:-}" ]; then
+  for n in "${NAMES[@]}"; do
+    [ -f "plugins/$n/tests/CMakeLists.txt" ] || continue
+    echo "--- Tester: $n ---"
+    cmake --build build --config "$CONFIG" --target "${n}Tests" -j "$(sysctl -n hw.ncpu)"
+    BIN=$(find build -type f -perm -u+x -path "*${n}Tests_artefacts/*" -name "${n}Tests" | head -1)
+    [ -n "$BIN" ] || { echo "Fant ikke ${n}Tests"; exit 1; }
+    "$BIN" || { echo "Testene for $n feilet – pluginen er ikke installert på nytt."; exit 1; }
+    # optional ARA end-to-end test (<Navn>AraTests): loads the built plugin in a minimal ARA host
+    if grep -q "${n}AraTests" "plugins/$n/tests/CMakeLists.txt"; then
+      echo "--- ARA-test: $n ---"
+      cmake --build build --config "$CONFIG" --target "${n}AraTests" -j "$(sysctl -n hw.ncpu)"
+      ABIN=$(find build -type f -perm -u+x -path "*${n}AraTests_artefacts/*" -name "${n}AraTests" | head -1)
+      [ -n "$ABIN" ] || { echo "Fant ikke ${n}AraTests"; exit 1; }
+      "$ABIN" || { echo "ARA-testen for $n feilet – pluginen er ikke installert på nytt."; exit 1; }
+    fi
+  done
+fi
 
 mkdir -p dist
 killall -9 AudioComponentRegistrar 2>/dev/null || true

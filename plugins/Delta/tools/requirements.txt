@@ -1,0 +1,11 @@
+# Only needed to (re)generate the Core ML model – not at runtime.
+torch==2.5.1
+torchaudio==2.5.1
+coremltools==8.3.0
+numpy<2
+demucs==4.0.1
+# BS-RoFormer (tools/bsr, MIT)
+einops==0.8.2
+beartype==0.19.0
+rotary-embedding-torch==0.8.6
+pyyaml==6.0.3

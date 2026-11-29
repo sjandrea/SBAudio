@@ -10,6 +10,7 @@ SBAUDIO_CATEGORIES=(
   "Rom|Romklang og delay"
   "Mastering|Mastering"
   "Reparasjon|Reparasjon og opprydding"
+  "Stemmer|Stemmeskilling"
   "Annet|Andre effekter"
   "Instrument|Instrumenter"
 )

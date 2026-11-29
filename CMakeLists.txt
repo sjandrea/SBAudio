@@ -23,10 +23,33 @@ else()
     FetchContent_MakeAvailable(JUCE)
 endif()
 
+include(FetchContent)
+
+# ARA SDK (Celemony, Apache 2.0): lets plugins such as Delta read the regions on their track
+# directly in Logic (like Melodyne). Only used by plugins with IS_ARA_EFFECT TRUE.
+if(DEFINED ARA_SDK_DIR)
+    juce_set_ara_sdk_path(${ARA_SDK_DIR})
+else()
+    FetchContent_Declare(ARA_SDK
+        GIT_REPOSITORY https://github.com/Celemony/ARA_SDK.git
+        GIT_TAG releases/2.2.0
+        GIT_SHALLOW TRUE
+        GIT_SUBMODULES_RECURSE TRUE
+        SOURCE_SUBDIR _no_cmake_build)   # headers/sources only, JUCE compiles what it needs
+    FetchContent_MakeAvailable(ARA_SDK)
+    juce_set_ara_sdk_path(${ara_sdk_SOURCE_DIR})
+endif()
+
 include(cmake/SBAudio.cmake)
 
 # Shared SB Audio code (look & feel, colours, meters …)
 juce_add_module(shared/sbaudio_common)
+
+# Tests: plugins with a tests/ folder get a <Name>Tests console app (run by scripts/build.sh).
+option(SBAUDIO_TESTS "Build the plugin tests" ON)
+if(SBAUDIO_TESTS)
+    enable_testing()
+endif()
 
 # ---- Plugins -------------------------------------------------------------
 # Build a single plugin only: cmake -B build -DSBAUDIO_ONLY=VoxPilot

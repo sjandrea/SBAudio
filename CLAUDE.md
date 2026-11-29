@@ -15,7 +15,12 @@ README-er og brukertekster skrives på norsk, kode og kommentarer i koden kan v�
   Kode som brukes av to eller flere plugins flyttes hit.
 - `plugins/<Navn>/` – én mappe per plugin: `CMakeLists.txt`, `Source/`, `README.md`, `docs/`.
   Mapper som starter med `_` ignoreres av bygget.
-- `scripts/build.sh <Navn>|--all [Release|Debug]` – bygg, installer, signer, `auval`, kopier til `dist/`.
+- `scripts/build.sh <Navn>|--all [Release|Debug]` – bygg, kjør testene (plugins med `tests/`), installer, signer,
+  `auval`, kopier til `dist/`. En feilet test stopper bygget (hopp over med `SBAUDIO_NO_TESTS=1`).
+- `plugins/<Navn>/tools/prepare.sh` (valgfritt) – kjøres av `build.sh` før konfigurering; lager genererte ressurser
+  (Delta: Core ML-modellen i `build/stemmodel/out`, se `plugins/Delta/README.md`).
+- `plugins/<Navn>/tests/` (valgfritt) – `CMakeLists.txt` som lager `<Navn>Tests` (konsollprogram, se Renske).
+  Legges inn med `if(SBAUDIO_TESTS) add_subdirectory(tests) endif()` i pluginens `CMakeLists.txt`.
 - `scripts/make-installer.sh [versjon]` – lager `dist/SLOWHAND-<versjon>.pkg` av det som ligger i `dist/`.
 - `scripts/make-installer-app.sh [versjon]` – lager `dist/SLOWHAND-<versjon>.dmg` med en grafisk installasjonsapp
   (`installer/SBAudioInstaller.swift`) som viser hver plugin som kort med bilde og beskrivelse.
@@ -35,6 +40,8 @@ README-er og brukertekster skrives på norsk, kode og kommentarer i koden kan v�
 - `PLUGIN_CODE` er 4 tegn, minst én stor bokstav, og **må være unik** – sjekk og oppdater tabellen under.
 - En plugin er ikke ferdig før `auval` passerer (`scripts/build.sh <Navn>`).
 - Ikke endre parameter-ID-er i en plugin som er tatt i bruk – det ødelegger lagrede Logic-prosjekter og automasjon.
+- Norske tekster i koden (æøå) må lages som UTF-8: `juce::String (juce::CharPointer_UTF8 ("…"))` eller en `u8`-hjelper,
+  også i `StringArray`-valglister. En vanlig `"…"`-streng gir feil tegn i Logic og i grensesnittet.
 
 ## Plugin-register
 
@@ -51,7 +58,8 @@ README-er og brukertekster skrives på norsk, kode og kommentarer i koden kan v�
 | Domina   | `Glns`      | aufx    | Mastering: analyse, stil, loudness-mål, true-peak-limiter (à la LANDR). Het Glans før – koden er beholdt |
 | Stressulf | `Strs`     | aufx    | Karakterkompressor med Dist 2/3, Nuke, Opto og Smash (à la Distressor) |
 | Dovregubben | `Dovr`   | aufx    | Karakter-delay: Tape, HiFi, BBD, Digital, Pitch, Reverse, Ghost + dobling (à la Valhalla Delay) |
-| Renske   | `Rnsk`      | aufx    | Reparasjonskjede: de-clip, de-click, de-hum, de-noise, de-reverb, de-ess, rebalanse m.m. + assistent (à la RX) |
+| Renske   | `Rnsk`      | aufx    | Reparasjonskjede: de-clip, de-click, de-hum, de-noise, publikumsstøy, de-reverb, de-ess, rebalanse m.m. + assistent (à la RX) |
+| Delta    | `Dlta`      | aufx    | Nevral stem splitter (BS-RoFormer SW / Demucs via Core ML): 6 stemmer, forfining, lead/kor, mikser, tempo/toneart (à la Logic/UVR/SpectralLayers/MVSEP/Moises) |
 
 ## Ny plugin
 
@@ -64,7 +72,7 @@ README-er og brukertekster skrives på norsk, kode og kommentarer i koden kan v�
    `~/Library/Audio/Presets/SB Audio/<Navn>`) og `sbaudio::PresetBar` – se OptoTube for et enkelt eksempel.
 3. Legg pluginen inn i registeret over og lag en `README.md` (samme oppbygging som VoxPilot), `docs/screenshot.png`
    og `docs/installer.txt` (2–3 setninger som vises i installasjonsappen) og `docs/category.txt` (én av nøklene i
-   `scripts/categories.sh`, f.eks. `Dynamikk`, `EQ`, `Metning`, `Rom`, `Mastering`, `Reparasjon`, `Instrument` – styrer grupperingen
+   `scripts/categories.sh`, f.eks. `Dynamikk`, `EQ`, `Metning`, `Rom`, `Mastering`, `Reparasjon`, `Stemmer`, `Instrument` – styrer grupperingen
    i installasjonsfilene).
 4. Bygg med `scripts/build.sh <Navn>` og sørg for at `auval` passerer.
 
