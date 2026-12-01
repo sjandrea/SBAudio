@@ -106,6 +106,28 @@ namespace delta
         juce::File sourceFile() const               { return dir.getChildFile ("source.flac"); }
         juce::File rawFile (int modelSource) const  { return dir.getChildFile (juce::String ("raw_") + modelSourceKey (modelSource) + ".flac"); }
         juce::File versionDir (int v) const         { return dir.getChildFile ("v" + juce::String (v)); }
+
+        /** A version whose files were handed to Logic: a project may play them straight from here
+            (Logic doesn't always copy dropped files), so it must never be deleted automatically. */
+        bool isVersionInUse (int v) const
+        {
+            return versionDir (v).getChildFile ("Logic").isDirectory() || versionDir (v).getChildFile (".in-use").existsAsFile();
+        }
+        bool anyVersionInUse() const
+        {
+            for (auto& d : dir.findChildFiles (juce::File::findDirectories, false, "v*"))
+                if (isVersionInUse (d.getFileName().substring (1).getIntValue()))
+                    return true;
+            return false;
+        }
+        void markVersionInUse() const   { versionDir (version).getChildFile (".in-use").create(); }
+        /** The next free version number (another instance may have rendered this session too). */
+        int nextVersion() const
+        {
+            int v = version + 1;
+            while (versionDir (v).exists()) ++v;
+            return v;
+        }
         bool hasRaw() const
         {
             for (int s = 0; s < numModelSources; ++s)

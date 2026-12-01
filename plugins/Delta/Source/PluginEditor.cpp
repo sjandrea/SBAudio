@@ -279,7 +279,10 @@ namespace deltaui
             draggingFile = false;
             const auto f = view.session->stemFiles[(size_t) stem];
             if (f.existsAsFile())
+            {
+                view.session->markVersionInUse();
                 DragAndDropContainer::performExternalDragDropOfFiles ({ f.getFullPathName() }, false, this);
+            }
             return;
         }
         if (dragStartX >= 0 && std::abs (e.x - dragStartX) > 3)
@@ -392,8 +395,9 @@ DeltaEditor::DeltaEditor (DeltaProcessor& p)
     refineBox.addItem ("Av", 1);
     refineBox.addItem ("Myk", 2);
     refineBox.addItem ("Sterk", 3);
-    refineBox.setTooltip (u8 ("Forfining (blødning): fordeler mikset på nytt etter stemmenes spektrum, så lekkasje mellom stemmene "
-                              "dempes og stemmene til sammen blir nøyaktig originalen. Sterk skiller hardest, men kan gi mer artefakter."));
+    refineBox.setTooltip (u8 ("Av: rå lyd fra modellen. Myk (anbefalt): beholder lyden fra modellen og fordeler det som mangler, så "
+                              "stemmene til sammen blir nøyaktig originalen. Sterk: kutter mer lekkasje mellom stemmene, men kan gi "
+                              "«undervannslyd»."));
     splitToggle.setButtonText (u8 ("Del vokal i lead og kor"));
     splitToggle.setTooltip (u8 ("Skiller vokalen i en sentrert lead og et kor (det som ligger bredt i stereobildet). "
                                 "Fungerer best når koret er panorert ut til sidene."));

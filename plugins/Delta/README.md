@@ -11,7 +11,7 @@ Rundt modellen er Delta bygget av det beste fra de kjente verktøyene:
 |---|---|
 | **Logic Pro** (Stem Splitter) | Ett klikk, seks stemmer, alt skjer i prosjektet. Stemmene spilles av på samme sted i tidslinjen som originalen. |
 | **Ultimate Vocal Remover** / **MVSEP** | Den samme RoFormer-modellen for seks stemmer, med valgbar overlapp mellom segmentene. Skiller særlig gitar og bass mye bedre enn Demucs (også akustisk gitar mot akustisk bass), og lar instrumenter som ikke spiller være stille. |
-| **SpectralLayers Pro** | Spektral forfining («unmix»): fordeler mikset på nytt etter stemmenes spektrum, så blødning dempes og stemmene til sammen blir nøyaktig originalen. Spektrumvisning per stemme. Lead/kor-deling av vokalen. |
+| **SpectralLayers Pro** | Spektral forfining («unmix»): stemmene til sammen blir nøyaktig originalen (Myk), eller mikset fordeles på nytt etter stemmenes spektrum så blødning dempes (Sterk). Spektrumvisning per stemme. Lead/kor-deling av vokalen. |
 | **Moises** | Mikser med nivå, pan, mute og solo per stemme, øve-presets (karaoke, uten bass …), loop, tempo- og toneart-gjenkjenning, eksport av stemmer og miks. |
 
 ![Delta](docs/screenshot.png)
@@ -49,7 +49,7 @@ En fil legges fra start av prosjektet.
 | **Kvalitet** | Hvor mange segmenter som overlapper hvert punkt (flere snitt gir jevnere overganger): **Rask** 2 (standard – det modellen er laget for), **Høy** 3 (ca. 1,5× tid, litt jevnere), **Maks** 6 (ca. 3× tid). Med Demucs (macOS 13–14): overlapp og forskjøvne pass som før (25 % / 50 % + 2 pass / 75 % + 4 pass). Gjelder neste skilling. |
 | **SKILL** / **AVBRYT** | Starter skillingen / avbryter jobben som pågår. |
 | **Instrumenter** | Velg hvilke instrumenter som er med i låta (Vokal, Trommer, Bass, Gitar, Piano, Resten). Det modellen ellers ville lagt i instrumenter som er slått av, fordeles på de valgte etter hvem som eier hver frekvens – alt havner i sporene du har definert, og bare de vises. Velg før du skiller, eller endre etterpå (bare ny etterbehandling, noen sekunder). Tempo finnes fra alle sporene når trommer er slått av. |
-| **Forfining** | **Av**: rå modellutgang. **Myk** (standard): Wiener-filter – blødning dempes, stemmene summerer nøyaktig til originalen. **Sterk**: skarpere skille, mindre lekkasje, men flere artefakter. Endres uten ny skilling (tar noen sekunder). |
+| **Forfining** | **Av**: rå modellutgang. **Myk** (standard): beholder lyden og fasen fra modellen og fordeler bare det som mangler, så stemmene summerer nøyaktig til originalen. **Sterk**: maskerer originalen – kutter mer lekkasje, men kan gi «undervannslyd», særlig på gitar under vokal. Endres uten ny skilling (tar noen sekunder). |
 | **Del vokal i lead og kor** | Deler vokalen i en sentrert **lead** og et **kor** (det som ligger bredt i stereobildet). Slideren ved siden av bestemmer hvor strengt «midten» tolkes. Fungerer best når koret er panorert ut. |
 | **M / S** | Mute og solo per stemme. |
 | **Nivå** | −∞ til +12 dB per stemme. Dobbeltklikk = 0 dB. |
@@ -120,8 +120,9 @@ Demucs-vektene og konverterer til `build/stemmodel/out/DeltaRoformer.mlpackage` 
   (`Source/StemDsp.h`, 136 dB mot PyTorch). Segmentering som `demucs.apply.apply_model`: 7,8 s segmenter med
   triangulære overganger, normalisering som `separate.py`, shifts med jevnt fordelte forskyvninger opptil 0,5 s.
 - **Resampling**: egen Kaiser-vindusbasert sinc (±32 nullgjennomganger, anti-alias), ~100 dB ren.
-- **Forfining**: strømmende STFT (4096/1024, sqrt-Hann), masker = Pᵢ / ΣP (myk) eller Pᵢ² / ΣP² (sterk) brukt på
-  originalens spektrum. Lead/kor: Avendano/Jot-senteruttrekk.
+- **Forfining**: strømmende STFT (4096/1024, sqrt-Hann), vekter wᵢ = Pᵢ / ΣP. Myk: Yᵢ = Xᵢ + wᵢ · (miks − ΣX).
+  Sterk: masker Pᵢ² / ΣP² brukt på originalens spektrum. Målt på vokal + akustisk gitar med fasit (RoFormer): gitar
+  21,0 dB SDR med Myk mot 14,3 med Sterk, vokal 25,2 mot 18,5. Lead/kor: Avendano/Jot-senteruttrekk.
 - **ARA 2** (`Source/AraSupport.h`): regionene på sporet leses med `ARAAudioSourceReader` på en bakgrunnstråd og
   legges ut på tidslinjen (`renderTimeline`, med resampling hvis lydfilen har annen samplingsfrekvens). Et
   fingeravtrykk av regionene (kilde, posisjon, lengde) knyttes til analysen, og en tellerverdi for hver redigering

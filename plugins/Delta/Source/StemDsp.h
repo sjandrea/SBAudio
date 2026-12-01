@@ -6,8 +6,9 @@
 //                      so the Core ML network sees exactly what it was trained on.
 //  * separate()      – the chunking of demucs.apply.apply_model: overlapping segments with
 //                      triangular cross-fades, optional time "shifts" (test-time augmentation).
-//  * Refiner         – streaming STFT post-processing of the finished stems: Wiener-style mask
-//                      re-projection onto the original mix (less bleed, stems sum to the mix),
+//  * Refiner         – streaming STFT post-processing of the finished stems: mixture consistency
+//                      (soft: keeps the network's phase) or Wiener-style masking of the original
+//                      mix (strong: less bleed, more artefacts) so the stems sum to the mix,
 //                      lead/backing vocal split, and the analysis shown in the editor
 //                      (waveform peaks, spectrogram, chroma for key, onset flux for tempo).
 //  * resample()      – offline windowed-sinc resampling (model runs at 44.1 kHz).
@@ -524,7 +525,7 @@ namespace delta
 
     struct RefineOptions
     {
-        int refine = 1;            // 0 = raw network output, 1 = soft (Wiener), 2 = strong (sharper masks)
+        int refine = 1;            // 0 = raw network output, 1 = soft (mixture consistency), 2 = strong (sharp masks on the mix)
         bool splitVocals = false;  // lead (centre) / backing (sides) from the vocal stem
         float leadWidth = 0.5f;    // 0..1: how strictly "centre" is defined for the lead
         int instruments = allInstruments; // which stems exist; everything else is shared out among them
@@ -723,7 +724,11 @@ namespace delta
                     sum += p[s];
                 }
 
-                // raw mode: the unchosen sources' audio, shared by the same weights
+                // What the chosen stems lack, shared by the same weights. Raw: the unchosen sources' audio.
+                // Soft: everything up to the mix, so the stems sum to it. The network's own phase and
+                // amplitude are kept: masking the mix instead gives each stem the phase (and the
+                // fluctuations) of whatever is louder in that bin, which sounds "under water" – measured
+                // on a real vocal + acoustic guitar recording it cost the guitar 6.6 dB SDR.
                 float restRe[2] = { 0.0f, 0.0f }, restIm[2] = { 0.0f, 0.0f };
                 if (opt.refine == 0 && ! allChosen)
                     for (int s = 0; s < numModelSources; ++s)
@@ -733,6 +738,18 @@ namespace delta
                                 restRe[c] += X[(size_t) (1 + s)][(size_t) c][re];
                                 restIm[c] += X[(size_t) (1 + s)][(size_t) c][im];
                             }
+                if (opt.refine == 1)
+                    for (int c = 0; c < 2; ++c)
+                    {
+                        restRe[c] = mix[(size_t) c][re];
+                        restIm[c] = mix[(size_t) c][im];
+                        for (int s = 0; s < numModelSources; ++s)
+                            if (chosen[s])
+                            {
+                                restRe[c] -= X[(size_t) (1 + s)][(size_t) c][re];
+                                restIm[c] -= X[(size_t) (1 + s)][(size_t) c][im];
+                            }
+                    }
 
                 for (int s = 0; s < numModelSources; ++s)
                 {
@@ -742,14 +759,14 @@ namespace delta
                     const float m = sum > 1.0e-30 ? (float) (p[s] / sum) : 1.0f / (float) numChosen;
                     for (int c = 0; c < 2; ++c)
                     {
-                        if (opt.refine == 0)
+                        if (opt.refine <= 1)
                         {
                             Y[(size_t) st][(size_t) c][re] = X[(size_t) (1 + s)][(size_t) c][re] + m * restRe[c];
                             Y[(size_t) st][(size_t) c][im] = X[(size_t) (1 + s)][(size_t) c][im] + m * restIm[c];
                         }
                         else
                         {
-                            // re-project onto the mix: stems sum to the original, bleed is pushed to its owner
+                            // mask the mix: stems sum to the original, bleed is pushed to its owner
                             Y[(size_t) st][(size_t) c][re] = m * mix[(size_t) c][re];
                             Y[(size_t) st][(size_t) c][im] = m * mix[(size_t) c][im];
                         }

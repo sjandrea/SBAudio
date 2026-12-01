@@ -955,10 +955,12 @@ void DeltaProcessor::installSession (std::shared_ptr<Session> s)
         previewPos = 0.0;
         loopOn = false;
     }
-    if (old != nullptr && s != nullptr && old->id == s->id && old->version != s->version)
+    if (old != nullptr && s != nullptr && old->id == s->id && old->version != s->version
+        && ! old->isVersionInUse (old->version))
         old->versionDir (old->version).deleteRecursively(); // still mapped: macOS keeps the data until unmapped
     // ARA: stems for an older version of the track's regions are replaced, not kept around (0.7 GB per song)
-    if (old != nullptr && s != nullptr && old->id != s->id && old->araKey != 0 && s->araKey != 0)
+    if (old != nullptr && s != nullptr && old->id != s->id && old->araKey != 0 && s->araKey != 0
+        && ! old->anyVersionInUse())
         old->dir.deleteRecursively();
     sessionNotifier.triggerAsyncUpdate();
 }
@@ -1028,9 +1030,10 @@ void DeltaProcessor::setRenderSettings (const RenderSettings& r)
         s->timelineStart = base->timelineStart;
         s->fromCapture = base->fromCapture;
         s->araKey = base->araKey;
+        s->model = base->model;
         auto settings = r;
         settings.quality = base->settings.quality; // quality applies to the next separation
-        if (renderSession (*s, base->version + 1, settings, 0.0f, 1.0f))
+        if (renderSession (*s, base->nextVersion(), settings, 0.0f, 1.0f))
         {
             installSession (s);
             setStatus (u8 ("Oppdatert."), 1.0f);
@@ -1055,7 +1058,7 @@ void DeltaProcessor::loadSessionAsync (const String& id)
         s->analysis = loadAnalysis (s->versionDir (s->version).getChildFile ("analysis.bin"));
         if (s->analysis == nullptr || ! s->openStems())
         {
-            if (! s->hasRaw() || ! renderSession (*s, s->version + 1, s->settings, 0.0f, 1.0f))
+            if (! s->hasRaw() || ! renderSession (*s, s->nextVersion(), s->settings, 0.0f, 1.0f))
             {
                 setError (u8 ("De lagrede stemmene er ufullstendige. Trykk ● FANG OPP og spill sporet på nytt."));
                 return;

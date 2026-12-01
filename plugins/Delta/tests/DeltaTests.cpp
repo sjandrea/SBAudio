@@ -284,12 +284,34 @@ namespace
         };
         const double leakBefore = bassIn (leaky), leakSoft = bassIn (stems[other]);
         const AudioBuffer<float> refinedVocals (stems[vocals]);
-        check (leakSoft < leakBefore * 0.5, "Forfining myk demper blødning (bass i «Resten»)",
+        check (leakSoft < leakBefore, "Forfining myk øker ikke blødning (bass i «Resten»)",
                fmt (20 * std::log10 ((leakSoft + 1e-12) / leakBefore)));
         ok = runRefiner ({ 2, false, 0.5f }, stems, an);
         const double leakStrong = bassIn (stems[other]);
         check (ok && leakStrong < leakBefore * 0.1, "Forfining sterk demper blødning mer",
                fmt (20 * std::log10 ((leakStrong + 1e-12) / leakBefore)));
+
+        // Overlapping stems: guitar and a louder vocal share a bin (2 Hz apart, so they beat). Soft keeps
+        // the network's own guitar; masking the mix would give it the vocal's phase ("under water").
+        {
+            const auto keepV = raw[mVocals], keepG = raw[mGuitar], keepMix = mix;
+            for (int i = 0; i < n; ++i)
+                for (int c = 0; c < 2; ++c)
+                {
+                    const float v = 0.3f * (float) std::sin (2 * MathConstants<double>::pi * 440.0 * i / sr);
+                    const float g = 0.15f * (float) std::sin (2 * MathConstants<double>::pi * 442.0 * i / sr);
+                    mix.addSample (c, i, v + g - raw[mVocals].getSample (c, i) - raw[mGuitar].getSample (c, i));
+                    raw[mVocals].setSample (c, i, v);
+                    raw[mGuitar].setSample (c, i, g);
+                }
+            const bool ok1 = runRefiner ({ 1, false, 0.5f }, stems, an);
+            const double soft = snrDb (raw[mGuitar].getReadPointer (0), stems[guitar].getReadPointer (0), n);
+            runRefiner ({ 2, false, 0.5f }, stems, an);
+            const double strong = snrDb (raw[mGuitar].getReadPointer (0), stems[guitar].getReadPointer (0), n);
+            check (ok1 && soft > 30.0 && soft > strong + 10.0, "Forfining myk: gitar under vokal beholder fasen (ikke «under vann»)",
+                   fmt (soft) + ", sterk " + fmt (strong));
+            raw[mVocals] = keepV; raw[mGuitar] = keepG; mix = keepMix;
+        }
 
         // vocal split: vocal stem is centred -> mostly lead
         ok = runRefiner ({ 1, true, 0.5f }, stems, an);
@@ -603,6 +625,14 @@ namespace
             }
             check (same, "SKILL PÅ NYTT skiller det lagrede opptaket igjen", again != nullptr ? again->id : proc.getJobStatus().error);
 
+            auto rs = proc.getRenderSettings();
+            rs.refine = rs.refine == 2 ? 1 : 2;
+            proc.setRenderSettings (rs);
+            proc.waitForIdle (60000);
+            auto re = proc.getSession();
+            check (re != nullptr && again != nullptr && re->id == again->id && re->version > again->version && re->model == "roformer",
+                   "ny etterbehandling husker modellen", re != nullptr ? re->model : String());
+
             proc.clearSession();
             proc.waitForIdle (10000);
             for (auto& made : { s, again })   // only the sessions this test made
@@ -857,6 +887,23 @@ namespace
         check (s2 != nullptr && s2->version == 2 && s2->readers[backing] != nullptr, "ny etterbehandling uten ny skilling",
                s2 != nullptr ? "v" + String (s2->version) : String ("ingen"));
         check (! s->versionDir (1).exists(), "gammel versjon ryddet bort", "");
+        if (s2 != nullptr)
+        {
+            // files handed to Logic (tracks or a dragged stem) survive later re-renders
+            const auto logicFile = s2->versionDir (2).getChildFile ("Logic/x.wav");
+            logicFile.create();
+            rs.refine = 1;
+            proc.setRenderSettings (rs);
+            proc.waitForIdle (60000);
+            auto s3 = proc.getSession();
+            const bool keptLogic = logicFile.existsAsFile() && s3->version == 3;
+            s3->markVersionInUse();
+            rs.refine = 2;
+            proc.setRenderSettings (rs);
+            proc.waitForIdle (60000);
+            check (keptLogic && s->versionDir (3).exists() && proc.getSession()->version == 4,
+                   "filer som er dratt til Logic slettes ikke ved ny etterbehandling", "v" + String (proc.getSession()->version));
+        }
 
         rs.instruments = (1 << vocals) | (1 << bass) | (1 << guitar);
         proc.setRenderSettings (rs);
