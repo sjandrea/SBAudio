@@ -1,6 +1,7 @@
 #!/bin/bash
 # Bygger én eller flere SB Audio-plugins som AU + VST3, installerer i
-# ~/Library/Audio/Plug-Ins, ad-hoc-signerer, validerer med auval og kopierer til dist/.
+# ~/Library/Audio/Plug-Ins, signerer (Developer ID hvis den finnes i nøkkelringen, ellers ad-hoc,
+# se scripts/signing.sh), validerer med auval og kopierer til dist/.
 #
 #   scripts/build.sh VoxPilot            # én plugin (Release)
 #   scripts/build.sh VoxPilot Debug      # Debug-bygg
@@ -8,6 +9,7 @@
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$ROOT"
+source scripts/signing.sh
 
 # CMake installert med «pip install --user cmake» ligger ikke i PATH som standard
 if ! command -v cmake >/dev/null; then
@@ -85,8 +87,8 @@ for n in "${NAMES[@]}"; do
 
   COMP="$HOME/Library/Audio/Plug-Ins/Components/$PRODUCT.component"
   VST3="$HOME/Library/Audio/Plug-Ins/VST3/$PRODUCT.vst3"
-  codesign --force --deep -s - "$COMP"          # kreves for arm64 / Logic
-  [ -d "$VST3" ] && codesign --force --deep -s - "$VST3"
+  sbaudio_sign "$COMP" --deep                   # kreves for arm64 / Logic
+  [ -d "$VST3" ] && sbaudio_sign "$VST3" --deep
 
   echo "--- auval $AUTYPE $CODE Sbau ($PRODUCT) ---"
   auval -v "$AUTYPE" "$CODE" Sbau | tail -n 5

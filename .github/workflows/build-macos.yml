@@ -29,12 +29,37 @@ jobs:
             build/stemmodel/rofo
             ~/.cache/torch/hub/checkpoints
           key: delta-model-${{ hashFiles('plugins/Delta/tools/convert_model.py', 'plugins/Delta/tools/convert_roformer.py', 'plugins/Delta/tools/bsr/*.py', 'plugins/Delta/tools/requirements.txt') }}
+      # Developer ID-sertifikatene (lagt inn med scripts/setup-ci-signing.sh) i en midlertidig nøkkelring.
+      # Uten hemmelighetene (f.eks. i en fork) blir alt ad-hoc-signert som før.
+      - name: Import signing certificates
+        env:
+          P12: ${{ secrets.DEVELOPER_ID_P12 }}
+          P12_PASSWORD: ${{ secrets.DEVELOPER_ID_P12_PASSWORD }}
+        if: env.P12 != ''
+        run: |
+          KC="$RUNNER_TEMP/signing.keychain-db"
+          KC_PASSWORD=$(openssl rand -base64 24)
+          echo "$P12" | base64 --decode > "$RUNNER_TEMP/devid.p12"
+          security create-keychain -p "$KC_PASSWORD" "$KC"
+          security set-keychain-settings -lut 21600 "$KC"
+          security unlock-keychain -p "$KC_PASSWORD" "$KC"
+          security import "$RUNNER_TEMP/devid.p12" -k "$KC" -P "$P12_PASSWORD" -T /usr/bin/codesign -T /usr/bin/productsign -T /usr/bin/security
+          security set-key-partition-list -S apple-tool:,apple: -s -k "$KC_PASSWORD" "$KC" >/dev/null
+          security list-keychains -d user -s "$KC" $(security list-keychains -d user | tr -d '"')
+          rm -f "$RUNNER_TEMP/devid.p12"
+          security find-identity -v "$KC"
       - name: Build, sign and validate
         run: scripts/build.sh "${{ github.event.inputs.plugin || '--all' }}"
       # build.sh lager også installasjonsfilene (dmg + pkg) med alle plugins i dist/.
       # Ved en versjonstag (f.eks. 1.2.0) får de tagens versjonsnummer.
+      # Ved release notariseres og stiftes dmg og pkg (scripts/signing.sh).
       - name: Installer files with tag version
         if: startsWith(github.ref, 'refs/tags/')
+        env:
+          SBAUDIO_NOTARIZE: ${{ secrets.APPLE_APP_PASSWORD != '' && '1' || '0' }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          APPLE_APP_PASSWORD: ${{ secrets.APPLE_APP_PASSWORD }}
         run: |
           rm -f dist/*.dmg dist/*.pkg
           scripts/make-installer-app.sh "${GITHUB_REF_NAME#v}"

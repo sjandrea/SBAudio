@@ -63,8 +63,7 @@ delay, mastering og til slutt instrumenter. Kategoriene og rekkefølgen står i 
 grupperer på samme måte.
 Undertittelen hentes fra første linje i pluginens `README.md`. Kildekoden ligger i `installer/SBAudioInstaller.swift`.
 
-Appen er ad-hoc-signert. Første gang: høyreklikk › **Åpne**. Den kan også åpnes via **Systeminnstillinger › Personvern og
-sikkerhet › Åpne likevel**. Med en Developer ID: `SBAUDIO_APP_IDENTITY="Developer ID Application: …" scripts/make-installer-app.sh`.
+Appen og pluginene i den signeres med Developer ID (se **Signering og notarisering** under).
 
 ### Installasjonspakke (.pkg)
 
@@ -78,9 +77,22 @@ Pakken installerer for alle brukere: AU i `/Library/Audio/Plug-Ins/Components`, 
 som skal installeres, og kan åpne hver plugin for å velge bort AU eller VST3.
 Installasjonen krever administratorpassord.
 
-Pakken er ikke signert med Apple Developer ID. Da stopper macOS den første gang den åpnes. Gå til
-**Systeminnstillinger › Personvern og sikkerhet**, bla ned og trykk **Åpne likevel**. Med en Developer ID kan pakken
-signeres: `SBAUDIO_INSTALLER_IDENTITY="Developer ID Installer: …" scripts/make-installer.sh`.
+Pakken signeres med Developer ID Installer (se under).
+
+### Signering og notarisering
+
+Plugins, installasjonsappen, `.dmg` og `.pkg` signeres med SLOWHANDs Developer ID (team `FHP3W28FT6`, sertifikatene
+gjelder til januar 2028). `scripts/signing.sh` finner sertifikatene i nøkkelringen; uten dem blir alt ad-hoc-signert.
+
+- **Notarisering** (Apple godkjenner filene, så macOS åpner dem uten advarsel): `SBAUDIO_NOTARIZE=1` foran
+  `scripts/make-installer-app.sh` / `scripts/make-installer.sh`. Lokalt brukes nøkkelringprofilen `SLOWHAND`, laget med
+  `xcrun notarytool store-credentials SLOWHAND --apple-id <Apple-ID> --team-id FHP3W28FT6` (app-spesifikt passord fra
+  account.apple.com). GitHub notariserer alltid ved release.
+- **GitHub**: `scripts/setup-ci-signing.sh` legger sertifikatene og notariseringsinnloggingen inn som hemmeligheter i
+  repoet (kjøres én gang, og på nytt når sertifikatene fornyes). Uten hemmelighetene bygger GitHub ad-hoc-signert som før.
+- **Nytt sertifikat**: Xcode › Settings › Apple Accounts › teamet › Manage Certificates (bare kontoinnehaveren). Mangler
+  mellomsertifikatet «Developer ID Certification Authority (G2)» i nøkkelringen, feiler signeringen med
+  «unable to build chain»; det hentes fra apple.com/certificateauthority.
 
 Har du installert med `scripts/build.sh`, ligger det også kopier i `~/Library/Audio/Plug-Ins`. Slett dem der, så Logic
 ikke finner to versjoner.
@@ -88,7 +100,8 @@ ikke finner to versjoner.
 ### GitHub
 
 Workflowen `.github/workflows/build-macos.yml` bygger og validerer alle plugins ved hver push og legger dem ved
-som nedlastbare artefakter: `SLOWHAND-Installer-App` (diskbilde med installasjonsappen), `SLOWHAND-Installer` (pakken) og `SLOWHAND-plugins` (løse plugins). For løse plugins, etter nedlasting: `xattr -dr com.apple.quarantine <Plugin>.component` før du kopierer
-den til `~/Library/Audio/Plug-Ins/Components/`.
+som nedlastbare artefakter: `SLOWHAND-Installer-App` (diskbilde med installasjonsappen), `SLOWHAND-Installer` (pakken) og `SLOWHAND-plugins` (løse plugins). Løse plugins kan kopieres rett til
+`~/Library/Audio/Plug-Ins/Components/`; de er signert med Developer ID (bygg uten hemmelighetene: kjør først
+`xattr -dr com.apple.quarantine <Plugin>.component`).
 
 JUCE er lisensiert under AGPLv3 / JUCE-lisens (gratis for personlig bruk under omsetningsgrensen).

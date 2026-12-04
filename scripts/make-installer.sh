@@ -8,12 +8,13 @@
 # Pakken installerer AU i /Library/Audio/Plug-Ins/Components og VST3 i
 # /Library/Audio/Plug-Ins/VST3. Brukeren kan velge plugins og formater.
 #
-# Signering (valgfritt): sett SBAUDIO_INSTALLER_IDENTITY til en
-# «Developer ID Installer: …»-identitet. Uten den blir pakken usignert.
+# Signering og notarisering: se scripts/signing.sh. Pluginene signeres med Developer ID Application og
+# pakken med Developer ID Installer (fra nøkkelringen); SBAUDIO_NOTARIZE=1 notariserer og stifter den.
 set -euo pipefail
 export COPYFILE_DISABLE=1
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$ROOT"
+source scripts/signing.sh
 
 # Sortert etter kategori (scripts/categories.sh) – kompressorer sammen, romklang og delay sammen osv.
 source scripts/categories.sh
@@ -60,6 +61,7 @@ add_pkg() { # <bundle-sti> <installasjonsmappe> <pkg-id> <tittel> <beskrivelse>
   mkdir -p "$root"
   # Uten utvidede attributter, ellers havner ._-filer i pakken
   ditto --norsrc --noextattr --noacl "$src" "$root/$(basename "$src")"
+  sbaudio_sign "$root/$(basename "$src")" --deep   # dist/ kan ha eldre ad-hoc-bygg
   pkgbuild --analyze --root "$root" "$WORK/$id.plist" >/dev/null
   # Ikke la Installer flytte bundlen til en annen plassering den finner på disken
   plutil -replace 0.BundleIsRelocatable -bool NO "$WORK/$id.plist"
@@ -152,7 +154,8 @@ productbuild --distribution "$WORK/distribution.xml" --package-path "$WORK/pkgs"
   --resources "$WORK/resources" "$WORK/unsigned.pkg" >/dev/null
 
 if [ -n "${SBAUDIO_INSTALLER_IDENTITY:-}" ]; then
-  productsign --sign "$SBAUDIO_INSTALLER_IDENTITY" "$WORK/unsigned.pkg" "$OUT"
+  productsign --sign "$SBAUDIO_INSTALLER_IDENTITY" --timestamp "$WORK/unsigned.pkg" "$OUT"
+  sbaudio_notarize "$OUT"
 else
   mv "$WORK/unsigned.pkg" "$OUT"
 fi

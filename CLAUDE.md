@@ -26,6 +26,9 @@ README-er og brukertekster skrives på norsk, kode og kommentarer i koden kan v�
   (`installer/SBAudioInstaller.swift`) som viser hver plugin som kort med bilde og beskrivelse.
   Nye plugins plukkes opp automatisk (alle `plugins/*` med bygg i `dist/`); `build.sh` lager dmg + pkg på nytt
   etter hvert bygg.
+- `scripts/signing.sh` – felles Developer ID-signering (team `FHP3W28FT6`, fra nøkkelringen) og notarisering
+  (`SBAUDIO_NOTARIZE=1`, alltid ved release på GitHub). `scripts/setup-ci-signing.sh` legger sertifikater og
+  notariseringsinnlogging inn som GitHub-hemmeligheter (brukeren kjører det selv – aldri håndter passordene).
 - `scripts/release.sh` – ny versjon av installasjonsfilen: øker `VERSION` fra 1.x.0 til 1.(x+1).0, committer,
   tagger og pusher. GitHub bygger og legger `SLOWHAND-<versjon>.dmg` ut som release.
 

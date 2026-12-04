@@ -13,12 +13,13 @@
 #   plugins/<Navn>/docs/category.txt    – gruppe i installasjonsappen (se scripts/categories.sh)
 #   plugins/<Navn>/README.md            – første linje gir undertittelen
 #
-# Signering (valgfritt): sett SBAUDIO_APP_IDENTITY til en «Developer ID Application: …»-
-# identitet. Uten den blir appen ad-hoc-signert (høyreklikk › Åpne første gang).
+# Signering og notarisering: se scripts/signing.sh. Med Developer ID i nøkkelringen signeres appen
+# og pluginene i den med den; SBAUDIO_NOTARIZE=1 notariserer og stifter .dmg-en (gjøres ved release).
 set -euo pipefail
 export COPYFILE_DISABLE=1
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$ROOT"
+source scripts/signing.sh
 
 PLUGINS=()
 for d in plugins/*/; do
@@ -119,11 +120,14 @@ cat > "$APP/Contents/Info.plist" <<EOF
 </dict></plist>
 EOF
 
-# Pluginene inne i appen er allerede signert – signer bare selve appen (ikke --deep)
-codesign --force --options runtime -s "${SBAUDIO_APP_IDENTITY:--}" "$APP"
+# Pluginene signeres på nytt (dist/ kan ha eldre ad-hoc-bygg), deretter selve appen (ikke --deep)
+for b in "$RES/Plugins/"*; do sbaudio_sign "$b" --deep; done
+sbaudio_sign "$APP"
 
 # --- DMG ---------------------------------------------------------------------
 OUT="dist/SLOWHAND-$VERSION.dmg"
 rm -f "$OUT"
 hdiutil create -volname "SLOWHAND $VERSION" -srcfolder "$WORK/dmg" -ov -format UDZO "$OUT" >/dev/null
+[ "$SBAUDIO_APP_IDENTITY" = "-" ] || codesign --force --timestamp -s "$SBAUDIO_APP_IDENTITY" "$OUT"
+sbaudio_notarize "$OUT"
 echo "Laget $OUT (${PLUGINS[*]})"
