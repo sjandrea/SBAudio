@@ -705,6 +705,40 @@ namespace nordlys
                 .mod (srcLfo1, dstFine, 10.0f).mod (srcModWheel, dstShape, 60.0f).mod (srcAftertouch, dstShape, 40.0f)
                 .delay (d8D, 20.0f, 35.0f).reverb (rHall, 35.0f, 4.0f),
 
+            // Modelled on the band profile of a slow ballad backing pad: dark (energy centroid 150–400 Hz),
+            // soft attack, smooth sustain, almost nothing above 3 kHz, with a round sub under the chord.
+            B ("Pad – Varm ballade")
+                .g (ParamIDs::master, 1.0f)
+                .osc (A, oscAnalog, wAnalog, 66.7f).uni (A, 5, 12.0f, 85.0f).filter (A, fltLP12, 700.0f, 8.0f)
+                .l (A, lp::fkey, 30.0f).fenv (A, 15.0f, 700.0f, 2500.0f, 50.0f, 2500.0f).amp (A, 450.0f, 1500.0f, 92.0f, 2800.0f)
+                .lfo (A, 2, 0.12f, lfoTriangle)
+                .osc (Bl, oscAnalog, wAnalog, 10.0f).l (Bl, lp::oct, -1.0f).l (Bl, lp::level, 50.0f)
+                .filter (Bl, fltLP24, 400.0f, 0.0f).amp (Bl, 500.0f, 1500.0f, 95.0f, 2800.0f)
+                .osc (C, oscWavetable, wAir, 35.0f).uni (C, 3, 8.0f, 100.0f).l (C, lp::level, 25.0f).l (C, lp::oct, 1.0f)
+                .filter (C, fltLP24, 1600.0f, 5.0f).amp (C, 900.0f, 2000.0f, 85.0f, 3500.0f)
+                .mod (srcLfo2, dstCutoff, 8.0f, 1).mod (srcModWheel, dstCutoff, 40.0f).mod (srcOrbX, dstCutoff, 35.0f)
+                .mod (srcOrbY, dstLevel, 50.0f, 3)
+                .chorus (35.0f, 0.3f, 45.0f).reverb (rHall, 32.0f, 5.0f, -40.0f),
+
+            // Highland pipes: a reedy chanter (A) over two fixed drones (B tenor A3, C bass A2).
+            // Key -> Pitch at -250 % (split over three slots) cancels keyboard tracking, so the drones stay on A
+            // whatever is played. Legato keeps the drones sounding between chanter notes.
+            B ("Lead – Sekkepipe")
+                .g (ParamIDs::polyMode, (float) modeLegato).g (ParamIDs::glide, 0.0f).g (ParamIDs::velSens, 0.0f)
+                .g (ParamIDs::master, 0.0f)
+                .osc (A, oscAnalog, wAnalog, 100.0f).l (A, lp::sym, 28.0f).l (A, lp::drive, 45.0f)
+                .filter (A, fltLP12, 4200.0f, 30.0f).l (A, lp::fkey, 40.0f).amp (A, 4.0f, 100.0f, 100.0f, 70.0f)
+                .osc (Bl, oscAnalog, wAnalog, 66.7f).l (Bl, lp::coarse, -3.0f).uni (Bl, 2, 3.0f, 70.0f).l (Bl, lp::level, 42.0f)
+                .filter (Bl, fltLP24, 1800.0f, 15.0f).l (Bl, lp::fkey, 0.0f).l (Bl, lp::drive, 25.0f)
+                .amp (Bl, 60.0f, 100.0f, 100.0f, 250.0f)
+                .osc (C, oscAnalog, wAnalog, 66.7f).l (C, lp::oct, -1.0f).l (C, lp::coarse, -3.0f).l (C, lp::level, 40.0f)
+                .filter (C, fltLP24, 1100.0f, 15.0f).l (C, lp::fkey, 0.0f).l (C, lp::drive, 25.0f)
+                .amp (C, 90.0f, 100.0f, 100.0f, 300.0f)
+                .mod (srcKey, dstPitch, -100.0f, 2).mod (srcKey, dstPitch, -100.0f, 2).mod (srcKey, dstPitch, -50.0f, 2)
+                .mod (srcKey, dstPitch, -100.0f, 3).mod (srcKey, dstPitch, -100.0f, 3).mod (srcKey, dstPitch, -50.0f, 3)
+                .mod (srcModWheel, dstCutoff, 25.0f, 1).mod (srcOrbX, dstLevel, -60.0f, 2)
+                .reverb (rHall, 22.0f, 2.5f),
+
             // ---------------- Arp ----------------
             B ("Arp – Krystallpuls")
                 .arp (arpUpDown, a16, 2, 45.0f).g (ParamIDs::master, 0.0f)
