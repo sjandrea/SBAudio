@@ -207,6 +207,125 @@ namespace renskeui
         }
         modeBtns[mode].setToggleState (true, dontSendNotification);
         img.clear (img.getBounds(), col::well);
+        colIds.fill (-1);
+
+        learnBtn.setButtonText (u8 ("LÆR BORT"));
+        learnBtn.setTooltip (u8 ("Lærer avtrykket av lyden i det markerte området og fjerner den lyden i hele sporet "
+                                 "(med De-noise, kilde LÆRT PROFIL). Bare frekvensene i området tas bort."));
+        addBtn.setButtonText ("LEGG TIL");
+        addBtn.setTooltip (u8 ("Legger lyden i området til den lærte profilen, så flere ulike lyder fjernes samtidig."));
+        clearBtn.setButtonText (u8 ("×"));
+        clearBtn.setTooltip (u8 ("Fjern markeringen"));
+        for (auto* b : { &learnBtn, &addBtn })
+        {
+            // drawn "on" (filled) so they stand out as the action for the marking
+            b->setColour (TextButton::buttonOnColourId, b == &learnBtn ? col::amber : rCol);
+            b->setColour (TextButton::textColourOnId, col::bg);
+            b->setToggleState (true, dontSendNotification);
+        }
+        auto learn = [this] (bool add)
+        {
+            if (! haveSel || ! onLearn) return;
+            message = onLearn (jmin (selA, selB), jmax (selA, selB), jmin (fA, fB), jmax (fA, fB), add);
+            messageUntil = Time::getMillisecondCounterHiRes() + 7000.0;
+            haveSel = false;
+            updateButtons();
+            repaint();
+        };
+        learnBtn.onClick = [learn] { learn (false); };
+        addBtn.onClick = [learn] { learn (true); };
+        clearBtn.onClick = [this] { haveSel = false; updateButtons(); repaint(); };
+        addChildComponent (learnBtn);
+        addChildComponent (addBtn);
+        addChildComponent (clearBtn);
+        startTimerHz (4);
+    }
+
+    void Spectrogram::updateButtons()
+    {
+        learnBtn.setVisible (haveSel);
+        addBtn.setVisible (haveSel && hasProfile && hasProfile());
+        clearBtn.setVisible (haveSel);
+        resized();
+    }
+
+    void Spectrogram::timerCallback()
+    {
+        if (message.isNotEmpty() && Time::getMillisecondCounterHiRes() > messageUntil) { message.clear(); repaint(); }
+    }
+
+    std::int64_t Spectrogram::idAtX (int x) const
+    {
+        const auto p = plotArea();
+        const int j = jlimit (0, numCols - 1, (int) ((float) (x - p.getX()) * (float) numCols / (float) p.getWidth()));
+        return colIds[(size_t) ((writeX + j) % numCols)];
+    }
+
+    float Spectrogram::freqAtY (int y) const
+    {
+        const auto p = plotArea();
+        const float t = jlimit (0.0f, 1.0f, (float) (p.getBottom() - y) / (float) p.getHeight());
+        return 30.0f * std::pow (20000.0f / 30.0f, t);
+    }
+
+    float Spectrogram::yForFreq (float f) const
+    {
+        const auto p = plotArea();
+        const float t = std::log (f / 30.0f) / std::log (20000.0f / 30.0f);
+        return (float) p.getBottom() - t * (float) p.getHeight();
+    }
+
+    /** The marked area on screen (empty when its columns have scrolled out). */
+    Rectangle<float> Spectrogram::selectionRect() const
+    {
+        if (! haveSel && ! dragging) return {};
+        const auto lo = jmin (selA, selB), hi = jmax (selA, selB);
+        const auto p = plotArea();
+        const float colW = (float) p.getWidth() / (float) numCols;
+        int j0 = -1, j1 = -1;
+        for (int j = 0; j < numCols; ++j)
+        {
+            const auto id = colIds[(size_t) ((writeX + j) % numCols)];
+            if (id >= lo && id <= hi) { if (j0 < 0) j0 = j; j1 = j; }
+        }
+        if (j0 < 0) return {};
+        const float y0 = yForFreq (jmax (fA, fB)), y1 = yForFreq (jmin (fA, fB));
+        return { (float) p.getX() + (float) j0 * colW, y0, (float) (j1 - j0 + 1) * colW, y1 - y0 };
+    }
+
+    void Spectrogram::mouseDown (const MouseEvent& e)
+    {
+        if (! plotArea().contains (e.getPosition())) return;
+        const auto id = idAtX (e.x);
+        if (id < 0) return;
+        dragging = true; haveSel = false;
+        selA = selB = id;
+        fA = fB = freqAtY (e.y);
+        dragStartX = e.x;
+        updateButtons();
+        repaint();
+    }
+
+    void Spectrogram::mouseDrag (const MouseEvent& e)
+    {
+        if (! dragging) return;
+        const auto p = plotArea();
+        const auto id = idAtX (jlimit (p.getX(), p.getRight() - 1, e.x));
+        if (id >= 0) selB = id;
+        fB = freqAtY (jlimit (p.getY(), p.getBottom(), e.y));
+        repaint();
+    }
+
+    void Spectrogram::mouseUp (const MouseEvent& e)
+    {
+        if (! dragging) return;
+        dragging = false;
+        // a click (no real drag) removes the marking; an area needs a few frames and some height
+        haveSel = std::abs (e.x - dragStartX) > 3 && std::abs (selB - selA) >= 2
+                  && std::abs (yForFreq (fA) - yForFreq (fB)) > 3.0f;
+        if (haveSel) message.clear();
+        updateButtons();
+        repaint();
     }
 
     Rectangle<int> Spectrogram::plotArea() const
@@ -222,11 +341,17 @@ namespace renskeui
             modeBtns[i].setBounds (r.removeFromRight (i == 2 ? 74 : 50));
             r.removeFromRight (4);
         }
+        r.removeFromRight (12);
+        clearBtn.setBounds (r.removeFromRight (24));
+        r.removeFromRight (4);
+        if (addBtn.isVisible()) { addBtn.setBounds (r.removeFromRight (78)); r.removeFromRight (4); }
+        learnBtn.setBounds (r.removeFromRight (86));
     }
 
     void Spectrogram::push (const std::array<float, renske::Shared::numBands>& in,
-                            const std::array<float, renske::Shared::numBands>& out)
+                            const std::array<float, renske::Shared::numBands>& out, std::int64_t frameId)
     {
+        colIds[(size_t) writeX] = frameId;
         Image::BitmapData bd (img, writeX, 0, 1, img.getHeight(), Image::BitmapData::writeOnly);
         const int nb = renske::Shared::numBands;
         for (int b = 0; b < nb; ++b)
@@ -241,6 +366,13 @@ namespace renskeui
             bd.setPixelColour (0, nb - 1 - b, heat ((db + 105.0f) / 95.0f));
         }
         writeX = (writeX + 1) % numCols;
+        // the marking scrolls with the picture and is dropped when it has scrolled out
+        if (haveSel && ! dragging && jmax (selA, selB) < colIds[(size_t) writeX] && colIds[(size_t) writeX] >= 0)
+        {
+            haveSel = false;
+            updateButtons();
+            repaint();
+        }
         repaint (plotArea());
     }
 
@@ -252,6 +384,17 @@ namespace renskeui
         g.setFont (uiFont (11.0f, true));
         g.drawText ("SPEKTROGRAM", full.reduced (12.0f, 8.0f).removeFromTop (20.0f), Justification::centredLeft);
 
+        // hint / result in the header, between the title and the buttons
+        {
+            auto h = full.reduced (12.0f, 8.0f).removeFromTop (20.0f).withTrimmedLeft (104.0f);
+            const float right = haveSel ? (float) learnBtn.getX() - 8.0f : (float) modeBtns[0].getX() - 10.0f;
+            h.setRight (right);
+            g.setFont (uiFont (10.0f, message.isNotEmpty()));
+            if (message.isNotEmpty())    { g.setColour (col::amber); g.drawFittedText (message, h.toNearestInt(), Justification::centredLeft, 1, 0.8f); }
+            else if (haveSel)            { g.setColour (col::textDim); g.drawFittedText (u8 ("Markert – lær bort lyden i området?"), h.toNearestInt(), Justification::centredLeft, 1, 0.8f); }
+            else                         { g.setColour (col::textDim); g.drawFittedText (u8 ("Dra over et område med bare uønsket lyd for å lære den bort"), h.toNearestInt(), Justification::centredLeft, 1, 0.8f); }
+        }
+
         const auto p = plotArea();
         g.setImageResamplingQuality (Graphics::mediumResamplingQuality);
         // oldest column (writeX) on the left
@@ -261,6 +404,20 @@ namespace renskeui
         if (writeX > 0)
             g.drawImage (img, p.getX() + roundToInt ((float) firstW * colW), p.getY(), p.getWidth() - roundToInt ((float) firstW * colW), p.getHeight(),
                          0, 0, writeX, img.getHeight());
+
+        // marked area
+        if (const auto sel = selectionRect(); ! sel.isEmpty())
+        {
+            g.setColour (col::amber.withAlpha (0.18f));
+            g.fillRect (sel);
+            g.setColour (col::amber);
+            g.drawRect (sel, 1.5f);
+            g.setFont (uiFont (9.5f, true));
+            const float lo = jmin (fA, fB), hi = jmax (fA, fB);
+            auto hz = [] (float f) { return f < 1000.0f ? String (roundToInt (f)) + " Hz" : String (f / 1000.0f, 1) + " kHz"; };
+            g.drawText (hz (lo) + u8 ("–") + hz (hi), sel.withHeight (14.0f).translated (3.0f, 2.0f).withWidth (jmax (90.0f, sel.getWidth())),
+                        Justification::centredLeft, false);
+        }
 
         // frequency labels
         g.setFont (uiFont (9.5f));
@@ -655,6 +812,19 @@ RenskeEditor::RenskeEditor (RenskeProcessor& p)
     }
 
     content.addAndMakeVisible (spectrogram);
+    spectrogram.hasProfile = [this] { return proc.hasNoiseProfile(); };
+    spectrogram.onLearn = [this] (std::int64_t from, std::int64_t to, float lo, float hi, bool add) -> String
+    {
+        const double secs = proc.learnFromSelection (from, to, lo, hi, add);
+        if (secs <= 0.0)
+            return u8 ("Området er ikke lagret lenger – spill det av på nytt og marker igjen.");
+        select (renske::Shared::mDenoise);
+        auto hz = [] (float f) { return f < 1000.0f ? String (roundToInt (f)) + " Hz" : String (f / 1000.0f, 1) + " kHz"; };
+        String m = (add ? u8 ("Lagt til: ") : u8 ("Lært: ")) + String (secs, 1) + " s, " + hz (lo) + u8 ("–") + hz (hi) + ". ";
+        m += proc.isLowLatency() ? u8 ("Slå av LAV FORSINKELSE for å fjerne den.")
+                                 : u8 ("Fjernes nå av De-noise – øk DEMPING for mer.");
+        return m;
+    };
     content.addAndMakeVisible (modulePanel);
     content.addAndMakeVisible (meters);
     meters.setInterceptsMouseClicks (false, false);
@@ -805,8 +975,8 @@ void RenskeEditor::timerCallback()
     auto& fifo = proc.shared.fifo;
     int s1, n1, s2, n2;
     fifo.prepareToRead (fifo.getNumReady(), s1, n1, s2, n2);
-    for (int i = 0; i < n1; ++i) spectrogram.push (proc.shared.colsIn[(size_t) (s1 + i)], proc.shared.colsOut[(size_t) (s1 + i)]);
-    for (int i = 0; i < n2; ++i) spectrogram.push (proc.shared.colsIn[(size_t) (s2 + i)], proc.shared.colsOut[(size_t) (s2 + i)]);
+    for (int i = 0; i < n1; ++i) spectrogram.push (proc.shared.colsIn[(size_t) (s1 + i)], proc.shared.colsOut[(size_t) (s1 + i)], proc.shared.colsId[(size_t) (s1 + i)]);
+    for (int i = 0; i < n2; ++i) spectrogram.push (proc.shared.colsIn[(size_t) (s2 + i)], proc.shared.colsOut[(size_t) (s2 + i)], proc.shared.colsId[(size_t) (s2 + i)]);
     fifo.finishedRead (n1 + n2);
 
     // meters

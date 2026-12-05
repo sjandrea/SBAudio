@@ -29,15 +29,23 @@ namespace renskeui
         float activity = 0.0f;
     };
 
-    /** Scrolling spectrogram: input, output or what is removed. */
-    class Spectrogram : public juce::Component
+    /** Scrolling spectrogram: input, output or what is removed. An area dragged over it (time and
+        frequency) can be "learned away": it becomes the De-noise profile. */
+    class Spectrogram : public juce::Component, private juce::Timer
     {
     public:
         Spectrogram();
         void push (const std::array<float, renske::Shared::numBands>& in,
-                   const std::array<float, renske::Shared::numBands>& out);
+                   const std::array<float, renske::Shared::numBands>& out, std::int64_t frameId);
         void paint (juce::Graphics&) override;
         void resized() override;
+        void mouseDown (const juce::MouseEvent&) override;
+        void mouseDrag (const juce::MouseEvent&) override;
+        void mouseUp (const juce::MouseEvent&) override;
+
+        /** Learn the marked area (frames from..to, band lo..hi Hz); add = combine. Returns the message to show. */
+        std::function<juce::String (std::int64_t from, std::int64_t to, float lo, float hi, bool add)> onLearn;
+        std::function<bool()> hasProfile;
 
     private:
         static constexpr int numCols = 480;
@@ -46,6 +54,22 @@ namespace renskeui
         int mode = 1;   // 0 = in, 1 = out, 2 = removed
         juce::TextButton modeBtns[3];
         juce::Rectangle<int> plotArea() const;
+
+        // marking
+        void timerCallback() override;
+        void updateButtons();
+        std::int64_t idAtX (int x) const;
+        float freqAtY (int y) const;
+        float yForFreq (float f) const;
+        juce::Rectangle<float> selectionRect() const;
+        std::array<std::int64_t, numCols> colIds;
+        bool dragging = false, haveSel = false;
+        std::int64_t selA = -1, selB = -1;
+        float fA = 0.0f, fB = 0.0f;
+        int dragStartX = 0;
+        juce::TextButton learnBtn, addBtn, clearBtn;
+        juce::String message;
+        double messageUntil = 0.0;
     };
 
     /** Controls for the selected module, built from its parameter list. */

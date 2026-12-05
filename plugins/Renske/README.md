@@ -49,7 +49,7 @@ Disse modulene deler én FFT-analyse og brukes likt på begge kanaler, så stere
 | **KUN FJERNET** | Lytt bare på det kjeden fjerner. Hører du stemme eller musikk her, er innstillingene for kraftige. |
 | **LYTT** (i modulpanelet) | Lytt bare på det én modul fjerner, med modulen alene (også om den er av). Fint for å stille inn hver modul for seg. Slås av når vinduet lukkes. |
 | **LAV FORSINKELSE** | For innspilling og live: forsinkelsen går ned fra ca. 107 ms til ca. 11 ms. Bare tidsmodulene virker (de-clip, de-click, de-crackle, munnklikk, de-hum, de-plosive); spektralmodulene står av og vises nedtonet. |
-| **Spektrogram** | Viser lyden **INN**, **UT** eller bare det som er **FJERNET**. |
+| **Spektrogram** | Viser lyden **INN**, **UT** eller bare det som er **FJERNET**. Dra over et område for å lære bort en lyd (se under). |
 
 Dobbeltklikk på en knapp setter den tilbake til standardverdien. Vinduet kan skaleres fra hjørnet nede til høyre.
 
@@ -109,6 +109,26 @@ ellers skal være mest mulig urørt, er Publikum det tryggeste valget. Prøv beg
 2. Assistenten ser etter klipping, klikk, knitring, munnlyder, brumm, popp, støy, publikum, romklang, pust og S-lyder
    og skriver hva den fant.
 3. Trykk **BRUK FORSLAG**. Modulene den foreslår slås på med forslagene, resten slås av. Juster videre for hånd.
+
+## Lær bort en lyd (marker i spektrogrammet)
+
+Finn et sted i sporet der det **bare** er lyden du vil bli kvitt – før låta starter, mellom låtene, en pause med
+vifte, sus, hvin, brumm eller publikum – og la Renske lære den bort fra hele sporet:
+
+1. Spill av forbi stedet, så det vises i spektrogrammet (de siste ca. 5 sekundene vises; Renske husker ca. 11 s).
+2. Stopp avspillingen. Bildet står da stille (Logic sender ikke lyd til pluginen når den står).
+3. **Dra et rektangel** over området med bare den uønskede lyden. Bredden er tiden Renske lærer fra, høyden er
+   frekvensområdet som skal tas bort – dra over hele høyden for alt, eller bare over et bånd (f.eks. et hvin
+   rundt 3 kHz) for å la resten være i fred.
+4. Trykk **LÆR BORT**. Avtrykket blir De-noise sin **lærte profil**, og De-noise slås på med **Kilde: Lært profil**.
+   Lyden fjernes nå i hele sporet, også under musikken; frekvenser utenfor det markerte båndet røres ikke.
+5. Flere ulike lyder? Marker neste og trykk **LEGG TIL** – profilene slås sammen. Øk **Demping** i De-noise
+   for å ta mer. Profilen lagres i Logic-prosjektet.
+
+Klikk i spektrogrammet (uten å dra) eller trykk **×** for å fjerne markeringen. Er markeringen eldre enn det Renske
+husker, får du beskjed om å spille stedet på nytt. Med **LAV FORSINKELSE** på står De-noise av – slå den av først.
+Det som læres er det gjennomsnittlige spekteret, så jevne lyder (sus, vifte, brumm, hvin) forsvinner best;
+ujevne lyder som jubel og applaus dempes, men ikke helt – for publikum på vokal, bruk heller **Publikum**.
 
 ## Lære inn støy (De-noise)
 

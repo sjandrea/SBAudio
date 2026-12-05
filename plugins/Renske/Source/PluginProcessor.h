@@ -60,6 +60,12 @@ public:
     void cancelLearn() { shared.learnCommand = 3; }
     bool hasNoiseProfile() const { return profileAvailable.load(); }
 
+    /** "Learn away" a sound from a marked area of the spectrogram (message thread): the frames
+        numbered from..to (Shared::colsId) and the band loHz..hiHz become the De-noise profile
+        (add = combine with the profile there already is). Turns De-noise on with the learned profile.
+        Returns the seconds learned, 0 if those frames are no longer stored. */
+    double learnFromSelection (std::int64_t from, std::int64_t to, float loHz, float hiHz, bool add);
+
     // assistant
     static constexpr float analysisSeconds = 10.0f;
     void startAnalysis();

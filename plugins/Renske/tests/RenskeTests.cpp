@@ -491,6 +491,60 @@ static void testProcessor()
         check (rp.soloModule.load() == -1, "LYTT slås av når vinduet lukkes", juce::String (rp.soloModule.load()));
     }
 
+    if (section ("prosessor: lær bort markert område"))
+    {
+        // 3 s of only the unwanted sound (hiss around 2-6 kHz + a low 100 Hz drone), then the music
+        // (330 Hz tone) with the same background, then the background alone again
+        const double fs = 48000; const int n1 = (int) (3 * fs), n2 = (int) (3 * fs), n3 = (int) (2 * fs), n = n1 + n2 + n3;
+        std::vector<float> hiss ((size_t) n), drone ((size_t) n), tone ((size_t) n), src ((size_t) n);
+        juce::Random r5 (8); BandPass bp1 (3500, 0.7, fs), bp2 (3500, 0.7, fs);
+        for (int i = 0; i < n; ++i)
+        {
+            hiss[(size_t) i] = 0.2f * bp2.process (bp1.process (r5.nextFloat() * 2 - 1));
+            drone[(size_t) i] = 0.03f * (float) std::sin (juce::MathConstants<double>::twoPi * 100 * i / fs);
+            tone[(size_t) i] = (i >= n1 && i < n1 + n2) ? 0.2f * (float) std::sin (juce::MathConstants<double>::twoPi * 330 * i / fs) : 0.0f;
+            src[(size_t) i] = hiss[(size_t) i] + drone[(size_t) i] + tone[(size_t) i];
+        }
+        std::unique_ptr<juce::AudioProcessor> p (createPluginFilter());
+        auto& rp = dynamic_cast<RenskeProcessor&> (*p);
+        p->prepareToPlay (fs, 512);
+        bool finite = true; juce::Random r6 (1);
+        std::vector<float> out;
+        std::vector<float> partA (src.begin(), src.begin() + n1);
+        feed (*p, 2, fs, n1, 512, r6, false, finite, nullptr, &out, &partA);
+        // the spectrogram columns are numbered frame by frame from 0 (one per 512 samples at 48 kHz):
+        // mark 0.6-2.6 s of the background, but only 1-8 kHz (the hiss, not the drone)
+        const double secs = rp.learnFromSelection (56, 243, 1000.0f, 8000.0f, false);
+        check (secs > 1.8 && secs < 2.2 && rp.hasNoiseProfile(), "markert område lært (2 s, 1–8 kHz)", juce::String (secs, 2) + " s");
+        check (rp.apvts.getRawParameterValue (ParamIDs::dnOn)->load() > 0.5f && rp.apvts.getRawParameterValue (ParamIDs::dnSrc)->load() > 0.5f,
+               "De-noise slått på med lært profil", "ok");
+        std::vector<float> rest (src.begin() + n1, src.end());
+        feed (*p, 2, fs, n - n1, 512, r6, false, finite, nullptr, &out, &rest);
+        const int lat = rp.getTotalLatency();
+        // background alone at the end: the hiss is gone, the drone (outside the marked band) stays
+        const int e0 = n1 + n2 + (int) (0.5 * fs), e1 = n - lat - 256;
+        std::vector<float> outEnd (out.begin() + e0 + lat, out.begin() + e1 + lat), hissEnd (hiss.begin() + e0, hiss.begin() + e1),
+                           droneEnd (drone.begin() + e0, drone.begin() + e1);
+        const double droneIn = toneDb (droneEnd, 100, fs, 0), droneOut = toneDb (outEnd, 100, fs, 0);
+        double eh = energy (hissEnd, 0, (int) hissEnd.size()), eo = 0;
+        { std::vector<float> resid (outEnd.size()); for (size_t i = 0; i < outEnd.size(); ++i) resid[i] = outEnd[i] - droneEnd[i]; eo = energy (resid, 0, (int) resid.size()); }
+        check (finite && db (eh) - db (eo) > 8.0, "susen i det markerte båndet fjernet i resten av sporet (over 8 dB)", fmt (db (eh) - db (eo)));
+        check (std::abs (droneOut - droneIn) < 1.0, "lyd utenfor det markerte båndet urørt (100 Hz)", fmt (droneOut - droneIn));
+        const double toneIn = toneDb (tone, 330, fs, n1 + (int) fs, n1 + n2), toneOut = toneDb (out, 330, fs, n1 + (int) fs + lat, n1 + n2 + lat);
+        check (std::abs (toneOut - toneIn) < 1.0, "musikken (330 Hz) urørt", fmt (toneOut - toneIn));
+        // LEGG TIL: learn the drone too (100 Hz band, from the newest background) – now both go
+        const std::int64_t last = (std::int64_t) ((n - 2 * 3072) / 512);
+        const double secs2 = rp.learnFromSelection (last - 100, last - 10, 70.0f, 140.0f, true);
+        std::vector<float> more (src.begin() + n1 + n2, src.end()), out2;
+        feed (*p, 2, fs, (int) more.size(), 512, r6, false, finite, nullptr, &out2, &more);
+        const double drone2 = toneDb (out2, 100, fs, (int) fs, (int) out2.size() - 256);
+        check (secs2 > 0.5 && drone2 < droneIn - 6.0, "LEGG TIL: den andre lyden fjernes også", "100 Hz " + fmt (drone2 - droneIn));
+        // too old: the history holds ~11 s; after more playback the first frames are gone
+        std::vector<float> out3;
+        feed (*p, 2, fs, (int) more.size(), 512, r6, false, finite, nullptr, &out3, &more);
+        check (rp.learnFromSelection (0, 40, 1000.0f, 8000.0f, false) == 0.0, "for gammel markering avvises", "ok");
+    }
+
     if (section ("prosessor: assistenten"))
     {
         const int len = (int) (48000 * 11);

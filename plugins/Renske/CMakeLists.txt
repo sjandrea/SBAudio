@@ -1,4 +1,4 @@
-project(Renske VERSION 1.1.0)
+project(Renske VERSION 1.2.0)
 
 juce_add_plugin(Renske
     COMPANY_NAME                "${SBAUDIO_COMPANY}"

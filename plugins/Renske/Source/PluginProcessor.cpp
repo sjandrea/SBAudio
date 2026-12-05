@@ -407,6 +407,25 @@ void RenskeProcessor::processBlock (AudioBuffer<float>& buffer, MidiBuffer&)
     renske::storeMax (meterOut, outPk);
 }
 
+double RenskeProcessor::learnFromSelection (std::int64_t from, std::int64_t to, float loHz, float hiHz, bool add)
+{
+    std::vector<float> prof;
+    const int frames = spectral.learnFromHistory (from, to, loHz, hiHz, prof);
+    if (frames < 3) return 0.0;
+    {
+        const SpinLock::ScopedLockType sl (profileLock);
+        if (add && savedProfile.size() == prof.size())
+            for (size_t k = 0; k < prof.size(); ++k) prof[k] = jmax (prof[k], savedProfile[k]);
+        pendingProfile = prof;        // applied on the audio thread at the next block
+        savedProfile = prof;          // saved with the project right away
+        pendingProfileFlag = true;
+        profileAvailable = true;
+    }
+    for (auto [id, v] : { std::pair<const char*, float> { ParamIDs::dnOn, 1.0f }, { ParamIDs::dnSrc, 1.0f } })
+        setParam (id, v);
+    return frames * spectral.getFrameSeconds();
+}
+
 void RenskeProcessor::applyPathChange()
 {
     // called from processBlock while the output is faded out

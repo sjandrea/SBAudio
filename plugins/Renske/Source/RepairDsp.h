@@ -181,6 +181,7 @@ namespace renske
         static constexpr int fifoSize = 64;
         juce::AbstractFifo fifo { fifoSize };
         std::array<std::array<float, numBands>, fifoSize> colsIn {}, colsOut {};
+        std::array<std::int64_t, fifoSize> colsId {};   // frame number of each column (for marking in the GUI)
 
         // ---- assistant ----
         std::atomic<int> analyse { 0 };            // 1 = running
@@ -1101,6 +1102,13 @@ namespace renske
                 else binBandPos[(size_t) k] = 0.0f;
             }
             noiseHistDb.clear();
+            {
+                // input spectra of the last ~11 s (48 kHz), for "learn away" from a marked area
+                const juce::SpinLock::ScopedLockType hl (histLock);
+                histPow.assign ((size_t) histFrames * (size_t) nBins, 0.0f);
+                histId.assign ((size_t) histFrames, -1);
+                frameId = 0;
+            }
 
             // band mapping for the spectrogram (log spaced 30 Hz .. 20 kHz)
             const float binHz = (float) sr / (float) N;
@@ -1151,6 +1159,41 @@ namespace renske
         }
 
         const std::vector<float>& currentProfileDb() const { return dnProfile; }
+
+        /** Seconds per spectral frame (one spectrogram column). */
+        double getFrameSeconds() const { return (double) hop / sr; }
+
+        /** "Learn away" (message thread): average input power of the stored frames numbered from..to,
+            weighted to the band loHz..hiHz (soft 1/6-octave edges, 0 outside). Returns the number of
+            frames found; 0 when they are no longer stored. Never blocks the audio thread (it skips
+            storing a frame while this runs). */
+        int learnFromHistory (std::int64_t from, std::int64_t to, float loHz, float hiHz, std::vector<float>& out)
+        {
+            const juce::SpinLock::ScopedLockType hl (histLock);
+            if (histId.empty() || from > to) return 0;
+            std::vector<double> acc ((size_t) nBins, 0.0);
+            int count = 0;
+            for (int slot = 0; slot < histFrames; ++slot)
+            {
+                const auto id = histId[(size_t) slot];
+                if (id < from || id > to) continue;
+                const float* p = histPow.data() + (size_t) slot * (size_t) nBins;
+                for (int k = 0; k < nBins; ++k) acc[(size_t) k] += p[k];
+                ++count;
+            }
+            if (count == 0) return 0;
+            out.assign ((size_t) nBins, 0.0f);
+            const float binHz = (float) sr / (float) N, edge = 1.0f / 6.0f;
+            for (int k = 1; k < nBins; ++k)
+            {
+                const float f = (float) k * binHz;
+                float w = 1.0f;
+                if (f < loHz) w = jlimit (0.0f, 1.0f, 1.0f - std::log2 (loHz / f) / edge);
+                else if (f > hiHz) w = jlimit (0.0f, 1.0f, 1.0f - std::log2 (f / hiHz) / edge);
+                out[(size_t) k] = w * (float) (acc[(size_t) k] / count);
+            }
+            return count;
+        }
 
 
     private:
@@ -1549,7 +1592,17 @@ namespace renske
             }
 
             // ---- spectrogram column ----
+            {
+                const juce::SpinLock::ScopedTryLockType hl (histLock);
+                if (hl.isLocked() && ! histId.empty())
+                {
+                    const int hslot = (int) (frameId % histFrames);
+                    std::copy (P.begin(), P.end(), histPow.begin() + (std::ptrdiff_t) ((size_t) hslot * (size_t) nBins));
+                    histId[(size_t) hslot] = frameId;
+                }
+            }
             pushColumn (P, sh);
+            ++frameId;
         }
 
         //----------------------------------------------------------------------
@@ -1979,6 +2032,7 @@ namespace renske
             sh.fifo.prepareToWrite (1, s1, n1, s2, n2);
             if (n1 + n2 < 1) return;
             const int idx = n1 > 0 ? s1 : s2;
+            sh.colsId[(size_t) idx] = frameId;
             auto& ci = sh.colsIn[(size_t) idx];
             auto& co = sh.colsOut[(size_t) idx];
             for (int b = 0; b < Shared::numBands; ++b)
@@ -2034,6 +2088,13 @@ namespace renske
         std::vector<float> noiseHistDb;
         float breathGain = 1.0f, voicePeak = 1.0e-6f, essGr = 0.0f;
         float fade[Shared::numModules] {};
+
+        // history of input spectra for "learn away"
+        static constexpr int histFrames = 1024;
+        std::vector<float> histPow;
+        std::vector<std::int64_t> histId;
+        std::int64_t frameId = 0;
+        juce::SpinLock histLock;
 
         // crowd module
         static constexpr float candLo = 80.0f, candPerOct = 48.0f;
