@@ -3,7 +3,7 @@
 #include "PluginProcessor.h"
 
 // Built-in presets. Values are plain parameter values; parameters not listed use their default.
-// Aura is always 100 % wet – use it on an aux/bus (send) in Logic.
+// Presets leave Mix at 100 % (send/aux use) and the 'Rom og miks' controls at their neutral defaults.
 namespace aura
 {
     inline std::vector<sbaudio::FactoryPreset> factoryPresets()

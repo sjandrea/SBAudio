@@ -16,9 +16,13 @@
                               -> 16-line feedback delay network
                                    * delay reads modulated by smooth random walks (no periodic swell)
                                    * two in-loop allpasses per line (high echo density from the start)
-                                   * three-band decay (bass / mid / high RT60)
+                                   * frequency-dependent decay: 2nd-order low + high shelf per line,
+                                     designed in dB so each band hits its RT60 (bass / mid / high)
                                    * 16 x 16 Hadamard mixing matrix
-            -> early + late (+ diffused input for instant plate onset), optional colour EQ -> 100 % wet
+            -> early + late (+ diffused input for instant plate onset), optional colour EQ
+            -> Early/Late balance, Width (M/S), ducking -> 100 % wet (the plug-in does the dry/wet mix)
+
+    Freeze: the decay goes to ~5 minutes and the input to the network is muted.
 
     Everything is recomputed per 32-sample sub-block from smoothed targets, so all
     controls can be moved and automated without clicks. Changing algorithm fades the
@@ -164,6 +168,20 @@ namespace aura
         return juce::jlimit (1500.0f, c.bandwidthMax, c.bandwidth * std::pow (2.0f, tone * 1.3f));
     }
 
+    /** Design target: RT60 at frequency f relative to the Decay setting (bass / mid / high regions,
+        smooth log-frequency transitions). bassScale is the user's Bass Decay multiplier. */
+    inline float decayRatioAt (const AlgoConfig& c, float tone, float bassScale, float f)
+    {
+        auto blend = [] (float f0, float x) { // 0 well below f0, 1 well above (about one octave each side)
+            const float o = std::log2 (std::max (1.0f, x) / f0);
+            return juce::jlimit (0.0f, 1.0f, 0.5f + 0.5f * o);
+        };
+        const float bass = c.bassMult * bassScale, high = hfRatio (c, tone);
+        const float inv = 1.0f / bass + (1.0f - 1.0f / bass) * blend (c.bassXover, f)
+                        + (1.0f / high - 1.0f) * blend (c.hfXover, f);
+        return 1.0f / inv;
+    }
+
     struct Settings
     {
         int algo = Hall;
@@ -173,6 +191,14 @@ namespace aura
         float tone = 0.0f;     // -1..+1
         float lowCutHz = 100.0f;
         float mod = 0.3f;      // 0..1
+
+        // Added in v2.1 – the defaults reproduce the earlier behaviour (Nordlys does not set them).
+        float bassMul = 1.0f;       // Bass Decay: multiplies the algorithm's bass RT60 (0.25..4)
+        float highCutHz = 20000.0f; // high cut of the reverb (12 dB/oct, combined with Tone's bandwidth)
+        float earlyLate = 0.0f;     // -1 = only early reflections, 0 = both, +1 = only the late tail
+        float width = 1.0f;         // stereo width of the reverb, 0 (mono) .. 2
+        float duck = 0.0f;          // 0..1: the reverb ducks while the input is playing
+        bool freeze = false;        // hold the tail indefinitely, no new input
     };
 
     //==========================================================================
@@ -259,6 +285,33 @@ namespace aura
         }
     };
 
+    /** RBJ shelving filters (slope S = 1: steepest without overshoot) for the decay loop.
+        The cos/sin terms depend only on the corner frequency, so they are computed once per update. */
+    struct ShelfShape
+    {
+        double c, a;
+        ShelfShape (double fs, double f0)
+        {
+            const double w = juce::MathConstants<double>::twoPi * f0 / fs;
+            c = std::cos (w);
+            a = std::sin (w) * 0.5 * juce::MathConstants<double>::sqrt2; // alpha for S = 1
+        }
+        /** Gain 'ratio' (linear) well below f0, 1 above. */
+        void lowShelf (Biquad& b, float ratio) const
+        {
+            const double A = std::sqrt (std::max (1.0e-6, (double) ratio)), sA = 2.0 * std::sqrt (A) * a;
+            b.set (A * ((A + 1) - (A - 1) * c + sA), 2 * A * ((A - 1) - (A + 1) * c), A * ((A + 1) - (A - 1) * c - sA),
+                   (A + 1) + (A - 1) * c + sA, -2 * ((A - 1) + (A + 1) * c), (A + 1) + (A - 1) * c - sA);
+        }
+        /** Gain 'ratio' (linear) well above f0, 1 below. */
+        void highShelf (Biquad& b, float ratio) const
+        {
+            const double A = std::sqrt (std::max (1.0e-6, (double) ratio)), sA = 2.0 * std::sqrt (A) * a;
+            b.set (A * ((A + 1) + (A - 1) * c + sA), -2 * A * ((A - 1) + (A + 1) * c), A * ((A + 1) + (A - 1) * c - sA),
+                   (A + 1) - (A - 1) * c + sA, 2 * ((A - 1) - (A + 1) * c), (A + 1) - (A - 1) * c - sA);
+        }
+    };
+
     /** Smooth random walk in -1..+1: new random target every segment, joined with smoothstep. */
     struct RandomWalk
     {
@@ -337,8 +390,9 @@ namespace aura
             for (auto& b : lowCut) b.reset();
             for (auto& b : bandLp) b.reset();
             for (auto& b : colour) b.reset();
-            std::fill (std::begin (lpBass), std::end (lpBass), 0.0f);
-            std::fill (std::begin (lpHigh), std::end (lpHigh), 0.0f);
+            for (auto& b : shelfLo) b.reset();
+            for (auto& b : shelfHi) b.reset();
+            decayDirty = true;
         }
 
         /** Processes in place. numIn: 1 or 2 input channels, numOut: 1 or 2 output channels. */
@@ -360,6 +414,7 @@ namespace aura
                 const int len = std::min (subBlock, n - start);
                 updateSubBlock (target, len);
 
+                const bool ducking = duckAmount > 0.0f || duckGain < 0.9999f;
                 for (int i = start; i < start + len; ++i)
                 {
                     const float inL = ch[0][i];
@@ -368,7 +423,20 @@ namespace aura
                     tick (inL, inR, l, r);
 
                     fade = juce::jlimit (0.0f, 1.0f, fade + (float) fadeDir * fadeStep);
-                    l *= fade; r *= fade;
+                    float g = fade;
+                    if (ducking)
+                    {
+                        const float x = std::max (std::abs (inL), std::abs (inR));
+                        duckEnv += (x - duckEnv) * (x > duckEnv ? duckAtt : duckRel);
+                        duckGain += (duckTarget - duckGain) * (duckTarget < duckGain ? duckDown : duckUp);
+                        g *= duckGain;
+                    }
+                    l *= g; r *= g;
+                    if (std::abs (widthNow - 1.0f) > 1.0e-4f)
+                    {
+                        const float m = 0.5f * (l + r), sd = 0.5f * (l - r) * widthNow;
+                        l = m + sd; r = m - sd;
+                    }
 
                     if (numOut > 1) { ch[0][i] = l; ch[1][i] = r; }
                     else            { ch[0][i] = 0.5f * (l + r); }
@@ -413,6 +481,7 @@ namespace aura
                 for (auto& b : colour) b.peak (fs, 900.0, 0.7, cfg->colourDb);
             for (auto& b : colour) b.reset();
             filtersDirty = true;
+            decayDirty = true;
         }
 
         void updateSubBlock (const Settings& t, int len)
@@ -432,19 +501,28 @@ namespace aura
             toward (sm.decayS, t.decayS, a);
             toward (sm.size, t.size, aSize);
             toward (sm.mod, t.mod, a);
-            const float oldTone = sm.tone, oldCut = sm.lowCutHz;
+            const float oldTone = sm.tone, oldCut = sm.lowCutHz, oldHigh = sm.highCutHz;
             toward (sm.tone, t.tone, a);
             toward (sm.lowCutHz, t.lowCutHz, a);
+            toward (sm.highCutHz, juce::jlimit (500.0f, 20000.0f, t.highCutHz), a);
+            toward (sm.bassMul, juce::jlimit (0.1f, 4.0f, t.bassMul), a);
+            toward (sm.earlyLate, juce::jlimit (-1.0f, 1.0f, t.earlyLate), a);
+            toward (sm.width, juce::jlimit (0.0f, 2.0f, t.width), a);
+            toward (freezeAmt, t.freeze ? 1.0f : 0.0f, 1.0f - std::exp (-(float) len / (0.05f * (float) fs)));
+            if (freezeAmt < 1.0e-4f && ! t.freeze) freezeAmt = 0.0f;
+            if (freezeAmt > 0.9999f && t.freeze)   freezeAmt = 1.0f;
 
             const float msToS = (float) fs * 0.001f;
             const auto& c = *cfg;
 
             // filters (only when they actually move)
-            if (filtersDirty || std::abs (sm.tone - oldTone) > 1.0e-4f || std::abs (sm.lowCutHz - oldCut) > 1.0e-3f)
+            if (filtersDirty || std::abs (sm.tone - oldTone) > 1.0e-4f || std::abs (sm.lowCutHz - oldCut) > 1.0e-3f
+                || std::abs (sm.highCutHz - oldHigh) > 1.0e-2f)
             {
                 const double nyq = 0.45 * fs;
                 for (auto& b : lowCut) b.highpass (fs, juce::jlimit (10.0, nyq, (double) sm.lowCutHz));
-                for (auto& b : bandLp) b.lowpass (fs, std::min ((double) bandwidthHz (c, sm.tone), nyq));
+                const double bw = std::min ((double) bandwidthHz (c, sm.tone), (double) sm.highCutHz);
+                for (auto& b : bandLp) b.lowpass (fs, std::min (bw, nyq));
                 filtersDirty = false;
             }
 
@@ -459,20 +537,54 @@ namespace aura
             const float sizeMul = sizeMultiplier (sm.size);
             erTimeMul = c.erScale * sizeMul * msToS;
 
-            // FDN delays and per-line decay gains
+            // FDN delays and per-line decay filters
             const float rt = std::max (0.1f, sm.decayS);
             const float hfR = hfRatio (c, sm.tone);
             for (int i = 0; i < numLines; ++i)
-            {
                 baseLen[i] = std::max (8.0f, lineMs[i] * c.lineScale * sizeMul * msToS);
-                const float loopSamples = baseLen[i] + (float) (loopA[i].len + loopB[i].len);
-                auto g = [&] (float rt60) { return std::min (0.9995f, std::pow (10.0f, -3.0f * loopSamples / (rt60 * (float) fs))); };
-                gMid[i]  = g (rt);
-                gBass[i] = g (rt * c.bassMult);
-                gHigh[i] = g (rt * hfR);
+
+            const float key[] = { rt, sizeMul, hfR, sm.bassMul, freezeAmt };
+            bool changed = decayDirty;
+            for (int k = 0; k < 5; ++k)
+                changed = changed || std::abs (key[k] - decayKey[k]) > 1.0e-6f * std::max (1.0f, std::abs (key[k]));
+            if (changed)
+            {
+                std::copy (std::begin (key), std::end (key), std::begin (decayKey));
+                decayDirty = false;
+                // Freeze: every band glides towards a ~5 minute RT60
+                constexpr float freezeRt = 300.0f;
+                auto toFreeze = [&] (float r) { return r + (freezeRt - r) * freezeAmt; };
+                const float rtMid = toFreeze (rt), rtBass = toFreeze (rt * c.bassMult * sm.bassMul), rtHigh = toFreeze (rt * hfR);
+
+                const ShelfShape lo (fs, c.bassXover), hi (fs, std::min (c.hfXover, 0.4f * (float) fs));
+                for (int i = 0; i < numLines; ++i)
+                {
+                    const float loopSamples = baseLen[i] + (float) (loopA[i].len + loopB[i].len);
+                    auto g = [&] (float rt60) { return std::min (0.9995f, std::pow (10.0f, -3.0f * loopSamples / (rt60 * (float) fs))); };
+                    const float gm = g (rtMid), gb = g (rtBass), gh = g (rtHigh);
+                    gMid[i] = gm;
+                    lo.lowShelf (shelfLo[i], gb / gm);
+                    hi.highShelf (shelfHi[i], gh / gm);
+                }
             }
-            aBass = 1.0f - std::exp (-juce::MathConstants<float>::twoPi * c.bassXover / (float) fs);
-            aHigh = 1.0f - std::exp (-juce::MathConstants<float>::twoPi * std::min (c.hfXover, 0.4f * (float) fs) / (float) fs);
+
+            erGain   = sm.earlyLate > 0.0f ? 1.0f - sm.earlyLate : 1.0f;
+            lateGain = sm.earlyLate < 0.0f ? 1.0f + sm.earlyLate : 1.0f;
+            widthNow = sm.width;
+            inGate   = 1.0f - freezeAmt;
+
+            // ducking: 0 dB below -50 dBFS input, full depth (24 dB x amount) from -20 dBFS
+            duckAmount = juce::jlimit (0.0f, 1.0f, t.duck);
+            {
+                const float envDb = 20.0f * std::log10 (duckEnv + 1.0e-9f);
+                const float depthDb = 24.0f * duckAmount * juce::jlimit (0.0f, 1.0f, (envDb + 50.0f) / 30.0f);
+                duckTarget = std::pow (10.0f, -depthDb / 20.0f);
+            }
+            // fast level detector; the gain itself ducks in ~10 ms and recovers in ~250 ms
+            duckAtt  = 1.0f - std::exp (-1.0f / (0.002f * (float) fs));
+            duckRel  = 1.0f - std::exp (-1.0f / (0.06f * (float) fs));
+            duckDown = 1.0f - std::exp (-1.0f / (0.010f * (float) fs));
+            duckUp   = 1.0f - std::exp (-1.0f / (0.25f * (float) fs));
 
             modDepth = c.modDepthMs * sm.mod * msToS;
             const float rateScale = 0.6f + 0.8f * sm.mod;
@@ -517,8 +629,8 @@ namespace aura
             const auto& c = *cfg;
 
             // input filtering
-            float xl = bandLp[0].process (lowCut[0].process (inL));
-            float xr = bandLp[1].process (lowCut[1].process (inR));
+            float xl = bandLp[0].process (lowCut[0].process (inL)) * inGate;
+            float xr = bandLp[1].process (lowCut[1].process (inR)) * inGate;
             pre[0].push (xl);
             pre[1].push (xr);
 
@@ -568,11 +680,8 @@ namespace aura
                 v = loopA[i].process (v, c.loopDiff);
                 v = loopB[i].process (v, -c.loopDiff);
 
-                // three-band decay
-                lpBass[i] += aBass * (v - lpBass[i]);
-                lpHigh[i] += aHigh * (v - lpHigh[i]);
-                const float bass = lpBass[i], mid = lpHigh[i] - lpBass[i], high = v - lpHigh[i];
-                y[i] = gBass[i] * bass + gMid[i] * mid + gHigh[i] * high;
+                // frequency-dependent decay: mid gain x low shelf (bass) x high shelf (treble)
+                y[i] = gMid[i] * shelfHi[i].process (shelfLo[i].process (v));
             }
 
             float lateL = 0.0f, lateR = 0.0f;
@@ -592,8 +701,9 @@ namespace aura
             }
 
             constexpr float lateNorm = 0.3535534f; // keeps the late level of the 8-line v1 engine
-            float l = (c.erLevel * erL + c.lateLevel * lateL * lateNorm + c.directOut * sl) * outGain;
-            float r = (c.erLevel * erR + c.lateLevel * lateR * lateNorm + c.directOut * sr) * outGain;
+            const float eg = erGain * outGain, lg = lateGain * outGain * c.lateLevel * lateNorm;
+            float l = eg * (c.erLevel * erL + c.directOut * sl) + lg * lateL;
+            float r = eg * (c.erLevel * erR + c.directOut * sr) + lg * lateR;
             if (c.colourDb != 0.0f)
             {
                 l = colour[0].process (l);
@@ -622,9 +732,14 @@ namespace aura
         float preA = 1.0f, preB = 1.0f, preXf = 0.0f, preXfStep = 0.001f;
         bool preXfading = false;
         float erTimeMul = 1.0f, modDepth = 0.0f, outGain = 1.0f;
-        float baseLen[numLines] {}, gMid[numLines] {}, gBass[numLines] {}, gHigh[numLines] {};
-        float lpBass[numLines] {}, lpHigh[numLines] {};
-        float aBass = 0.0f, aHigh = 0.0f;
+        float baseLen[numLines] {}, gMid[numLines] {};
+        Biquad shelfLo[numLines], shelfHi[numLines];
+        float decayKey[5] {};
+        bool decayDirty = true;
+
+        float erGain = 1.0f, lateGain = 1.0f, widthNow = 1.0f, inGate = 1.0f, freezeAmt = 0.0f;
+        float duckAmount = 0.0f, duckEnv = 0.0f, duckGain = 1.0f, duckTarget = 1.0f;
+        float duckAtt = 0.01f, duckRel = 0.001f, duckDown = 0.01f, duckUp = 0.001f;
 
         float fade = 1.0f, fadeStep = 0.001f;
         int fadeDir = 0;

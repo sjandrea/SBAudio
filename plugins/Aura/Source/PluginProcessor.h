@@ -14,6 +14,14 @@ namespace ParamIDs
     inline constexpr const char* tone     = "tone";      // -100..+100
     inline constexpr const char* lowCut   = "lowcut";    // Hz
     inline constexpr const char* mod      = "mod";       // %
+    // added in v1.19 (defaults = earlier behaviour)
+    inline constexpr const char* mix       = "mix";       // % wet
+    inline constexpr const char* width     = "width";     // %
+    inline constexpr const char* earlyLate = "earlylate"; // -100 (early) .. +100 (late)
+    inline constexpr const char* bassDecay = "bassdecay"; // x
+    inline constexpr const char* highCut   = "highcut";   // Hz
+    inline constexpr const char* ducking   = "ducking";   // %
+    inline constexpr const char* freeze    = "freeze";    // bool
 }
 
 class AuraProcessor : public juce::AudioProcessor
@@ -70,6 +78,16 @@ private:
     std::atomic<float>* pTone = nullptr;
     std::atomic<float>* pLowCut = nullptr;
     std::atomic<float>* pMod = nullptr;
+    std::atomic<float>* pMix = nullptr;
+    std::atomic<float>* pWidth = nullptr;
+    std::atomic<float>* pEarlyLate = nullptr;
+    std::atomic<float>* pBassDecay = nullptr;
+    std::atomic<float>* pHighCut = nullptr;
+    std::atomic<float>* pDucking = nullptr;
+    std::atomic<float>* pFreeze = nullptr;
+
+    juce::AudioBuffer<float> dryBuffer;
+    juce::SmoothedValue<float> dryGain, wetGain;
 
     int currentProgram = 0;
 

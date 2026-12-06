@@ -52,7 +52,7 @@ public:
     void paint (juce::Graphics&) override;
     void resized() override;
 
-    static constexpr int designW = 860, designH = 480;
+    static constexpr int designW = 860, designH = 630;
 
 private:
     /** Everything is laid out at design size inside this component and scaled as a whole. */
@@ -76,12 +76,16 @@ private:
     auraui::DecayDisplay display;
     auraui::LevelMeter meter;
     sbaudio::Knob preDelay { "PRE-DELAY" }, decay { "DECAY" }, size { "SIZE" }, tone { "TONE" },
-                  lowCut { "LOW CUT" }, mod { "MODULATION" };
+                  lowCut { "LOW CUT" }, mod { "MODULATION" },
+                  earlyLate { "EARLY/LATE" }, bassDecay { "BASS DECAY" }, highCut { "HIGH CUT" },
+                  width { "WIDTH" }, ducking { "DUCKING" }, mix { "MIX" };
+    juce::TextButton freezeBtn { "FREEZE" };
+    std::unique_ptr<juce::AudioProcessorValueTreeState::ButtonAttachment> freezeAtt;
 
     std::vector<std::unique_ptr<juce::AudioProcessorValueTreeState::SliderAttachment>> sliderAtts;
     juce::TooltipWindow tooltips { this, 700 };
 
-    juce::Rectangle<int> knobPanel;
+    juce::Rectangle<int> knobPanel, mixPanel;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (AuraEditor)
 };

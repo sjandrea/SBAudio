@@ -1,1 +1,1 @@
-Algoritmisk reverb for vokal og akustisk gitar. Velg en type, still inn pre-delay og decay, og du er i mål. Frodig, modulert hale med høy tetthet, pluss en mørk vintage-modus. Brukes på en aux/bus (alltid 100 % wet).
+Algoritmisk reverb for vokal og akustisk gitar. Velg en type, still inn pre-delay og decay, og du er i mål. Frodig, modulert hale med høy tetthet, pluss en mørk vintage-modus. Med Early/Late, Bass Decay, High Cut, Width, Ducking, Mix og Freeze – brukes på en aux eller som insert.

@@ -8,6 +8,7 @@ namespace
 {
     const Colour auraCol { 0xff8fa8ff };   // soft blue-violet
     const Colour auraWarm { 0xffd9b8ff };
+    const Colour bassCol { 0xff7fd8c4 };
 
     String fmtTime (float s)
     {
@@ -59,7 +60,9 @@ namespace auraui
     {
         auto same = [] (float a, float b) { return std::abs (a - b) < 1.0e-6f; };
         if (valid && ns.algo == s.algo && same (ns.preDelayMs, s.preDelayMs) && same (ns.decayS, s.decayS) && same (ns.size, s.size)
-            && same (ns.tone, s.tone) && same (ns.lowCutHz, s.lowCutHz) && same (ns.mod, s.mod))
+            && same (ns.tone, s.tone) && same (ns.lowCutHz, s.lowCutHz) && same (ns.mod, s.mod)
+            && same (ns.bassMul, s.bassMul) && same (ns.highCutHz, s.highCutHz) && same (ns.earlyLate, s.earlyLate)
+            && ns.freeze == s.freeze)
             return;
         s = ns;
         valid = true;
@@ -130,13 +133,14 @@ namespace auraui
         // late tail: build-up then linear (in dB) decay
         const float onset = pre + (c.directOut > 0.0f ? 0.0f : aura::lineMs[0] * c.lineScale * sizeMul * 0.0005f);
         const float build = 0.012f + 0.06f * c.lineScale * sizeMul;
-        const float peakDb = -6.0f + 20.0f * std::log10 (jmax (0.05f, c.lateLevel));
+        const float erG = s.earlyLate > 0.0f ? 1.0f - s.earlyLate : 1.0f, lateG = s.earlyLate < 0.0f ? 1.0f + s.earlyLate : 1.0f;
+        const float peakDb = -6.0f + 20.0f * std::log10 (jmax (0.001f, c.lateLevel * lateG));
         auto lateDb = [&] (float t, float rt)
         {
             if (t < onset) return -80.0f;
             const float u = (t - onset) / build;
             const float rise = u < 1.0f ? 20.0f * std::log10 (jmax (1.0e-4f, std::sin (u * MathConstants<float>::halfPi))) : 0.0f;
-            const float fall = u < 1.0f ? 0.0f : -60.0f * (t - onset - build) / jmax (0.05f, rt);
+            const float fall = u < 1.0f || s.freeze ? 0.0f : -60.0f * (t - onset - build) / jmax (0.05f, rt);
             return peakDb + rise + fall;
         };
 
@@ -157,7 +161,7 @@ namespace auraui
         g.strokePath (tail, PathStrokeType (1.6f));
 
         // high-frequency decay (Tone)
-        const float hfRt = s.decayS * aura::hfRatio (c, s.tone);
+        const float hfRt = s.decayS * aura::decayRatioAt (c, s.tone, s.bassMul, 10000.0f);
         Path hf;
         bool started = false;
         for (int i = 0; i <= N; ++i)
@@ -177,8 +181,32 @@ namespace auraui
             g.fillPath (dashed);
         }
 
+        // bass decay (shown when it differs from the mid range)
+        const float bassRt = s.decayS * aura::decayRatioAt (c, s.tone, s.bassMul, 60.0f);
+        if (! s.freeze && std::abs (bassRt - s.decayS) > 0.05f * s.decayS)
+        {
+            Path bp;
+            bool st = false;
+            for (int i = 0; i <= N; ++i)
+            {
+                const float t = onset + build + (T - onset - build) * (float) i / (float) N;
+                const float db = lateDb (t, bassRt) - 3.0f;
+                if (db < -60.0f) break;
+                if (! st) { bp.startNewSubPath (tx (t), dy (db)); st = true; }
+                else bp.lineTo (tx (t), dy (db));
+            }
+            if (st)
+            {
+                Path dashed;
+                const float dash[] = { 2.0f, 3.0f };
+                PathStrokeType (1.3f).createDashedStroke (dashed, bp, dash, 2);
+                g.setColour (bassCol.withAlpha (0.85f));
+                g.fillPath (dashed);
+            }
+        }
+
         // early reflections
-        if (c.erLevel > 0.0f)
+        if (c.erLevel * erG > 0.001f)
         {
             const float erMul = c.erScale * sizeMul * 0.001f;
             const auto& er = aura::erPattern (s.algo);
@@ -191,7 +219,7 @@ namespace auraui
                 for (int side = 0; side < 2; ++side)
                 {
                     const float t = pre + er.ms[side][k] * erMul;
-                    const float db = -3.0f + 20.0f * std::log10 (jmax (1.0e-3f, std::abs (er.gain[side][k]) / gMax * c.erLevel));
+                    const float db = -3.0f + 20.0f * std::log10 (jmax (1.0e-3f, std::abs (er.gain[side][k]) / gMax * c.erLevel * erG));
                     const float x = tx (t);
                     g.setColour (auraWarm.withAlpha (side == 0 ? 0.9f : 0.55f));
                     g.drawLine (x, plot.getBottom(), x, dy (db), 1.4f);
@@ -222,7 +250,15 @@ namespace auraui
         };
         item ("Hale", auraCol, false);
         item ("Diskant", auraWarm, true);
-        if (c.erLevel > 0.0f) item ("Refleksjoner", auraWarm, false);
+        if (std::abs (s.decayS * aura::decayRatioAt (c, s.tone, s.bassMul, 60.0f) - s.decayS) > 0.05f * s.decayS && ! s.freeze)
+            item ("Bass", bassCol, true);
+        if (c.erLevel * erG > 0.001f) item ("Refleksjoner", auraWarm, false);
+        if (s.freeze)
+        {
+            g.setColour (auraCol);
+            g.setFont (uiFont (12.0f, true));
+            g.drawText ("FREEZE", full.reduced (16.0f, 14.0f).removeFromBottom (40.0f).removeFromRight (120.0f), Justification::topRight);
+        }
     }
 
     //==========================================================================
@@ -274,7 +310,9 @@ AuraEditor::AuraEditor (AuraProcessor& p)
 
     const std::pair<sbaudio::Knob*, const char*> knobs[] = {
         { &preDelay, ParamIDs::preDelay }, { &decay, ParamIDs::decay }, { &size, ParamIDs::size },
-        { &tone, ParamIDs::tone }, { &lowCut, ParamIDs::lowCut }, { &mod, ParamIDs::mod } };
+        { &tone, ParamIDs::tone }, { &lowCut, ParamIDs::lowCut }, { &mod, ParamIDs::mod },
+        { &earlyLate, ParamIDs::earlyLate }, { &bassDecay, ParamIDs::bassDecay }, { &highCut, ParamIDs::highCut },
+        { &width, ParamIDs::width }, { &ducking, ParamIDs::ducking }, { &mix, ParamIDs::mix } };
     for (auto& [k, id] : knobs)
     {
         content.addAndMakeVisible (k);
@@ -284,6 +322,13 @@ AuraEditor::AuraEditor (AuraProcessor& p)
         k->slider.setColour (Slider::rotarySliderFillColourId, auraCol);
     }
     tone.slider.getProperties().set ("bipolar", true);
+    earlyLate.slider.getProperties().set ("bipolar", true);
+
+    freezeBtn.setClickingTogglesState (true);
+    freezeBtn.setColour (TextButton::buttonOnColourId, auraCol);
+    freezeBtn.setColour (TextButton::textColourOnId, col::bg);
+    content.addAndMakeVisible (freezeBtn);
+    freezeAtt = std::make_unique<AudioProcessorValueTreeState::ButtonAttachment> (proc.apvts, ParamIDs::freeze, freezeBtn);
 
     preDelay.slider.setTooltip (CharPointer_UTF8 ("Tid før reverben starter. 20–80 ms holder vokalen tydelig foran reverben."));
     decay.slider.setTooltip (CharPointer_UTF8 ("Hvor lang tid det tar før reverben har dødd ut (RT60)."));
@@ -291,6 +336,13 @@ AuraEditor::AuraEditor (AuraProcessor& p)
     tone.slider.setTooltip (CharPointer_UTF8 ("Mørkere (−) eller lysere (+) reverb. Styrer både diskanten inn og hvor fort diskanten dør ut."));
     lowCut.slider.setTooltip (CharPointer_UTF8 ("Fjerner bunn fra reverben, så miksen ikke blir grøtete. 100–250 Hz er vanlig på vokal."));
     mod.slider.setTooltip (CharPointer_UTF8 ("Svak chorus i halen. Gjør reverben bredere og mykere, uten metallisk ring."));
+    earlyLate.slider.setTooltip (CharPointer_UTF8 ("Balansen mellom tidlige refleksjoner og hale. Mot Early: nærhet og rom uten lang hale. Mot Late: bare halen."));
+    bassDecay.slider.setTooltip (CharPointer_UTF8 ("Hvor lenge bassen klinger i forhold til Decay. Under 1x gir strammere bunn, over 1x varmere og fyldigere hale."));
+    highCut.slider.setTooltip (CharPointer_UTF8 ("Fjerner diskant fra reverben (12 dB/okt). Helt opp = av. 6–10 kHz gir en mykere reverb som ikke konkurrerer med s-lyder."));
+    width.slider.setTooltip (CharPointer_UTF8 ("Stereobredde på reverben. 0 % = mono, 100 % = normal, 200 % = ekstra bred."));
+    ducking.slider.setTooltip (CharPointer_UTF8 ("Reverben trekker seg unna mens det synges eller spilles, og kommer tilbake i pausene. Holder vokalen tydelig."));
+    mix.slider.setTooltip (CharPointer_UTF8 ("Forholdet mellom tørt signal og reverb. 100 % = bare reverb (bruk som send på en aux). Lavere = bruk som insert."));
+    freezeBtn.setTooltip (CharPointer_UTF8 ("Fryser halen: den klinger videre i det uendelige, og ny lyd slipper ikke inn. Fin til pads og overganger."));
 
     setResizable (true, true);
     setResizeLimits (designW * 3 / 4, designH * 3 / 4, designW * 2, designH * 2);
@@ -329,7 +381,19 @@ void AuraEditor::layoutContent()
     meter.setBounds (designW - 12 - 30, 100, 30, 190);
     display.setBounds (12, 100, meter.getX() - 8 - 12, 190);
 
-    knobPanel = { 12, 302, designW - 24, designH - 302 - 12 };
+    knobPanel = { 12, 302, designW - 24, 166 };
+    mixPanel = { 12, knobPanel.getBottom() + 10, designW - 24, designH - knobPanel.getBottom() - 10 - 12 };
+    {
+        auto m = mixPanel.reduced (16, 12);
+        m.removeFromTop (14);
+        auto btn = m.removeFromRight (96);
+        freezeBtn.setBounds (btn.withSizeKeepingCentre (88, 30).translated (0, -6));
+        m.removeFromRight (12);
+        const int w = m.getWidth() / 6;
+        auto row = m.withSizeKeepingCentre (m.getWidth(), jmin (m.getHeight(), 112));
+        for (auto* k : { &earlyLate, &bassDecay, &highCut, &width, &ducking, &mix })
+            k->setBounds (row.removeFromLeft (w));
+    }
     auto r = knobPanel.reduced (16, 14);
     r.removeFromTop (6);
     // two large knobs (pre-delay, decay), four smaller ones
@@ -365,9 +429,16 @@ void AuraEditor::paintContent (Graphics& g)
     const float sx = (float) decay.getRight() + 20.0f;
     g.drawVerticalLine (roundToInt (sx), kp.getY() + 18.0f, kp.getBottom() - 18.0f);
 
+    auto mp = mixPanel.toFloat();
+    g.setColour (col::panel);
+    g.fillRoundedRectangle (mp, 6.0f);
+    g.setColour (col::panelEdge);
+    g.drawRoundedRectangle (mp.reduced (0.5f), 6.0f, 1.0f);
+
     g.setColour (col::textDim);
     g.setFont (uiFont (9.5f, true));
-    g.drawText (String (CharPointer_UTF8 ("100 % WET  ·  BRUK SOM SEND")), Rectangle<float> (sx + 14.0f, kp.getY() + 8.0f, 300.0f, 14.0f), Justification::centredLeft);
+    g.drawText (String (CharPointer_UTF8 ("ROM OG MIKS  ·  MIX 100 % = BRUK SOM SEND")),
+                Rectangle<float> (mp.getX() + 16.0f, mp.getY() + 8.0f, 400.0f, 14.0f), Justification::centredLeft);
 }
 
 void AuraEditor::timerCallback()

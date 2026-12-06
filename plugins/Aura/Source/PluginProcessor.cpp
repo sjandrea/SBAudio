@@ -16,6 +16,14 @@ namespace
         return i == 0 ? String ("0") : (i > 0 ? "+" + String (i) : String (i));
     }
 
+    String mulText (float v, int) { return String (v, 2) + "x"; }
+    String kHzText (float v, int) { return v >= 19950.0f ? String ("Av") : (v < 10000.0f ? String (v / 1000.0f, 1) : String (roundToInt (v / 1000.0f))) + " kHz"; }
+    String erLateText (float v, int)
+    {
+        const int i = roundToInt (v);
+        return i == 0 ? String ("50/50") : (i < 0 ? "Early " + String (-i) : "Late " + String (i));
+    }
+
     NormalisableRange<float> skewed (float lo, float hi, float interval, float centre)
     {
         NormalisableRange<float> r (lo, hi, interval);
@@ -49,6 +57,27 @@ AudioProcessorValueTreeState::ParameterLayout AuraProcessor::createLayout()
     ps.push_back (std::make_unique<P> (ParameterID { ParamIDs::mod, 1 }, "Modulation",
                                        NormalisableRange<float> (0.0f, 100.0f, 0.1f), 30.0f,
                                        A().withLabel ("%").withStringFromValueFunction (pctText)));
+
+    // added in v1.19 – defaults reproduce the earlier sound (Aura was always 100 % wet)
+    ps.push_back (std::make_unique<P> (ParameterID { ParamIDs::mix, 2 }, "Mix",
+                                       NormalisableRange<float> (0.0f, 100.0f, 0.1f), 100.0f,
+                                       A().withLabel ("%").withStringFromValueFunction (pctText)));
+    ps.push_back (std::make_unique<P> (ParameterID { ParamIDs::width, 2 }, "Width",
+                                       NormalisableRange<float> (0.0f, 200.0f, 0.1f), 100.0f,
+                                       A().withLabel ("%").withStringFromValueFunction (pctText)));
+    ps.push_back (std::make_unique<P> (ParameterID { ParamIDs::earlyLate, 2 }, "Early/Late",
+                                       NormalisableRange<float> (-100.0f, 100.0f, 0.1f), 0.0f,
+                                       A().withStringFromValueFunction (erLateText)));
+    ps.push_back (std::make_unique<P> (ParameterID { ParamIDs::bassDecay, 2 }, "Bass Decay",
+                                       skewed (0.25f, 4.0f, 0.01f, 1.0f), 1.0f,
+                                       A().withLabel ("x").withStringFromValueFunction (mulText)));
+    ps.push_back (std::make_unique<P> (ParameterID { ParamIDs::highCut, 2 }, "High Cut",
+                                       skewed (1000.0f, 20000.0f, 10.0f, 6000.0f), 20000.0f,
+                                       A().withLabel ("Hz").withStringFromValueFunction (kHzText)));
+    ps.push_back (std::make_unique<P> (ParameterID { ParamIDs::ducking, 2 }, "Ducking",
+                                       NormalisableRange<float> (0.0f, 100.0f, 0.1f), 0.0f,
+                                       A().withLabel ("%").withStringFromValueFunction (pctText)));
+    ps.push_back (std::make_unique<AudioParameterBool> (ParameterID { ParamIDs::freeze, 2 }, "Freeze", false));
     return { ps.begin(), ps.end() };
 }
 
@@ -65,6 +94,13 @@ AuraProcessor::AuraProcessor()
     pTone     = apvts.getRawParameterValue (ParamIDs::tone);
     pLowCut   = apvts.getRawParameterValue (ParamIDs::lowCut);
     pMod      = apvts.getRawParameterValue (ParamIDs::mod);
+    pMix       = apvts.getRawParameterValue (ParamIDs::mix);
+    pWidth     = apvts.getRawParameterValue (ParamIDs::width);
+    pEarlyLate = apvts.getRawParameterValue (ParamIDs::earlyLate);
+    pBassDecay = apvts.getRawParameterValue (ParamIDs::bassDecay);
+    pHighCut   = apvts.getRawParameterValue (ParamIDs::highCut);
+    pDucking   = apvts.getRawParameterValue (ParamIDs::ducking);
+    pFreeze    = apvts.getRawParameterValue (ParamIDs::freeze);
 
     presets = std::make_unique<sbaudio::PresetManager> (apvts, "Aura", ".aurapreset", aura::factoryPresets());
 }
@@ -77,14 +113,20 @@ bool AuraProcessor::isBusesLayoutSupported (const BusesLayout& layouts) const
     return out == AudioChannelSet::mono() && in == AudioChannelSet::mono();
 }
 
-void AuraProcessor::prepareToPlay (double sampleRate, int)
+void AuraProcessor::prepareToPlay (double sampleRate, int samplesPerBlock)
 {
     engine.prepare (sampleRate);
+    dryBuffer.setSize (2, jmax (1, samplesPerBlock), false, true, true);
+    const float m = pMix->load() * 0.01f;
+    for (auto* sv : { &dryGain, &wetGain })
+        sv->reset (sampleRate, 0.05);
+    dryGain.setCurrentAndTargetValue (std::cos (m * MathConstants<float>::halfPi));
+    wetGain.setCurrentAndTargetValue (std::sin (m * MathConstants<float>::halfPi));
 }
 
 double AuraProcessor::getTailLengthSeconds() const
 {
-    return (double) pPreDelay->load() * 0.001 + (double) pDecay->load() * 1.2 + 0.2;
+    return (double) pPreDelay->load() * 0.001 + (double) pDecay->load() * 1.2 * jmax (1.0, (double) pBassDecay->load()) + 0.2;
 }
 
 aura::Settings AuraProcessor::readSettings() const
@@ -97,6 +139,12 @@ aura::Settings AuraProcessor::readSettings() const
     s.tone       = pTone->load() * 0.01f;
     s.lowCutHz   = pLowCut->load();
     s.mod        = pMod->load() * 0.01f;
+    s.width      = pWidth->load() * 0.01f;
+    s.earlyLate  = pEarlyLate->load() * 0.01f;
+    s.bassMul    = pBassDecay->load();
+    s.highCutHz  = pHighCut->load();
+    s.duck       = pDucking->load() * 0.01f;
+    s.freeze     = pFreeze->load() > 0.5f;
     return s;
 }
 
@@ -122,7 +170,31 @@ void AuraProcessor::processBlock (AudioBuffer<float>& buffer, MidiBuffer&)
         pin = jmax (pin, buffer.getMagnitude (c, 0, n));
     storeMax (inPeak, pin);
 
+    // dry copy for the Mix control (equal-power crossfade; 100 % = only reverb, as before)
+    const float m = jlimit (0.0f, 1.0f, pMix->load() * 0.01f);
+    dryGain.setTargetValue (std::cos (m * MathConstants<float>::halfPi));
+    wetGain.setTargetValue (std::sin (m * MathConstants<float>::halfPi));
+    const bool needDry = dryGain.isSmoothing() || dryGain.getTargetValue() > 1.0e-6f;
+    if (needDry)
+    {
+        if (dryBuffer.getNumSamples() < n)
+            dryBuffer.setSize (2, n, false, false, true); // only if the host exceeds samplesPerBlock
+        for (int c = 0; c < numOut; ++c)
+            dryBuffer.copyFrom (c, 0, buffer, jmin (c, numIn - 1), 0, n);
+    }
+
     engine.process (buffer.getArrayOfWritePointers(), numIn, numOut, n, readSettings());
+
+    if (needDry || wetGain.isSmoothing() || wetGain.getTargetValue() < 0.999999f)
+    {
+        auto* const* out = buffer.getArrayOfWritePointers();
+        for (int i = 0; i < n; ++i)
+        {
+            const float dg = dryGain.getNextValue(), wg = wetGain.getNextValue();
+            for (int c = 0; c < numOut; ++c)
+                out[c][i] = out[c][i] * wg + (needDry ? dryBuffer.getSample (c, i) * dg : 0.0f);
+        }
+    }
 
     storeMax (outPeakL, buffer.getMagnitude (0, 0, n));
     storeMax (outPeakR, buffer.getMagnitude (numOut > 1 ? 1 : 0, 0, n));

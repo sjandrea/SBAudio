@@ -281,6 +281,166 @@ int main (int argc, char** argv)
         }
     }
 
+    if (section ("frekvensdecay (RT60 per oktav mot målkurven)"))
+    {
+        // measured / target RT60 ratio per octave; the target is aura::decayRatioAt (bass, mid and high regions)
+        auto bandRatio = [] (const aura::Settings& s, double f)
+        {
+            auto m = monoOf (render (s, s.decayS * 1.8 + 0.4));
+            m.erase (m.begin(), m.begin() + (int) (0.04 * FS));
+            return rt60 (band (m, f)) / s.decayS;
+        };
+        auto pct = [] (double e) { return (e >= 0 ? "+" : "") + std::to_string ((int) std::lround (e * 100)) + " %"; };
+        for (int a = 0; a < aura::numAlgos; ++a)
+        {
+            const auto& c = aura::config (a);
+            for (float tone : { -1.0f, 0.0f, 1.0f })
+            {
+                auto s = settingsFor (a, 2.0f); s.tone = tone;
+                const std::string tag = algoName (a) + ", Tone " + std::to_string ((int) (tone * 100)) + ": ";
+                // the mid range stays flat, also when the treble is damped hard
+                const double mid = bandRatio (s, 1000.0) / aura::decayRatioAt (c, tone, 1.0f, 1000.0f) - 1.0;
+                check (std::abs (mid) <= 0.10, tag + "1 kHz innen ±10 %", pct (mid));
+                if (tone == 0.0f)
+                {
+                    const double lo = bandRatio (s, 63.0) / aura::decayRatioAt (c, tone, 1.0f, 63.0f) - 1.0;
+                    check (std::abs (lo) <= 0.10, tag + "63 Hz (bass) innen ±10 %", pct (lo));
+                }
+                if (tone >= 0.0f) // above the damping corner; the top octave also has some air absorption
+                {
+                    const double hi = bandRatio (s, 8000.0) / aura::decayRatioAt (c, tone, 1.0f, 8000.0f) - 1.0;
+                    check (hi >= -0.13 && hi <= 0.10, tag + "8 kHz innen -13/+10 %", pct (hi));
+                }
+            }
+        }
+        for (float bm : { 0.5f, 2.0f })
+        {
+            auto s = settingsFor (aura::Hall, 2.0f); s.bassMul = bm;
+            const double want = aura::decayRatioAt (aura::config (aura::Hall), 0.0f, bm, 63.0f);
+            const double got = bandRatio (s, 63.0), e = got / want - 1.0;
+            // the 63 Hz octave filter lets a little of the (longer/shorter) mid tail through: allow ±16 %
+            check (std::abs (e) <= 0.16, "Bass Decay x" + f2 (bm) + ": 63 Hz følger (mål " + f2 (want) + ")", f2 (got) + " (" + pct (e) + ")");
+            const double mid = bandRatio (s, 1000.0) - 1.0;
+            check (std::abs (mid) <= 0.08, "Bass Decay x" + f2 (bm) + ": 1 kHz uendret", pct (mid));
+        }
+    }
+
+    if (section ("kontroller (High Cut, Early/Late, Width, Ducking, Freeze)"))
+    {
+        auto bandDb = [] (const std::vector<float>& m, double f)
+        {
+            const auto b = band (m, f);
+            double e = 0; for (double v : b) e += v * v;
+            return 10 * std::log10 (e + 1e-30);
+        };
+        auto segDb = [] (const IR& ir, double t0, double t1)
+        {
+            double e = 0;
+            for (size_t i = (size_t) (t0 * FS); i < (size_t) (t1 * FS) && i < ir.l.size(); ++i)
+                e += (double) ir.l[i] * ir.l[i] + (double) ir.r[i] * ir.r[i];
+            return 10 * std::log10 (e + 1e-30);
+        };
+
+        { // default values reproduce the earlier engine exactly (Nordlys and old projects)
+            aura::Settings s = settingsFor (aura::Room, 1.0f);
+            const auto a = render (s, 0.5);
+            s.bassMul = 1.0f; s.highCutHz = 20000.0f; s.earlyLate = 0.0f; s.width = 1.0f; s.duck = 0.0f; s.freeze = false;
+            const auto b = render (s, 0.5);
+            float d = 0; for (size_t i = 0; i < a.l.size(); ++i) d = std::max (d, std::abs (a.l[i] - b.l[i]));
+            check (d == 0.0f, "standardverdiene endrer ingenting", "maks avvik " + f2 (d));
+        }
+        { // High Cut
+            auto s = settingsFor (aura::Plate, 1.5f, 0.5f, 0.0f);
+            const auto open = monoOf (render (s, 1.5));
+            s.highCutHz = 3000.0f;
+            const auto cut = monoOf (render (s, 1.5));
+            const double d8 = (bandDb (cut, 8000) - bandDb (cut, 500)) - (bandDb (open, 8000) - bandDb (open, 500));
+            const double d500 = bandDb (cut, 500) - bandDb (open, 500);
+            check (d8 <= -15.0, "High Cut 3 kHz demper 8 kHz", f2 (d8) + " dB");
+            check (std::abs (d500) <= 1.0, "High Cut 3 kHz lar 500 Hz være", f2 (d500) + " dB");
+        }
+        { // Early / Late
+            auto s = settingsFor (aura::Room, 1.5f);
+            const auto both = render (s, 2.0);
+            s.earlyLate = -1.0f;
+            const auto early = render (s, 2.0);
+            s.earlyLate = 1.0f;
+            const auto late = render (s, 2.0);
+            check (segDb (early, 0.3, 2.0) - segDb (both, 0.3, 2.0) <= -40.0, "Early/Late -100: bare refleksjoner (ingen hale)",
+                   f2 (segDb (early, 0.3, 2.0) - segDb (both, 0.3, 2.0)) + " dB etter 300 ms");
+            check (std::abs (segDb (late, 0.3, 2.0) - segDb (both, 0.3, 2.0)) <= 0.5, "Early/Late +100: halen uendret",
+                   f2 (segDb (late, 0.3, 2.0) - segDb (both, 0.3, 2.0)) + " dB");
+            check (segDb (late, 0.0, 0.02) - segDb (both, 0.0, 0.02) <= -6.0, "Early/Late +100: refleksjonene borte",
+                   f2 (segDb (late, 0.0, 0.02) - segDb (both, 0.0, 0.02)) + " dB de første 20 ms");
+        }
+        { // Width
+            auto corr = [] (const IR& ir)
+            {
+                double lr = 0, ll = 0, rr = 0;
+                for (size_t i = 0; i < ir.l.size(); ++i) { lr += (double) ir.l[i] * ir.r[i]; ll += (double) ir.l[i] * ir.l[i]; rr += (double) ir.r[i] * ir.r[i]; }
+                return lr / std::sqrt (ll * rr + 1e-30);
+            };
+            auto s = settingsFor (aura::Hall, 2.0f);
+            const double c1 = corr (render (s, 1.5));
+            s.width = 0.0f; const double c0 = corr (render (s, 1.5));
+            s.width = 2.0f; const double c2 = corr (render (s, 1.5));
+            check (c0 > 0.999, "Width 0 %: mono", "korrelasjon " + f2 (c0));
+            check (c2 < c1 - 0.1, "Width 200 %: bredere enn 100 %", f2 (c2) + " mot " + f2 (c1));
+        }
+        { // Ducking: the reverb ducks while the input plays and comes back afterwards
+            auto run = [] (float duck, double& during, double& after)
+            {
+                aura::Engine e; e.prepare (FS);
+                auto s = settingsFor (aura::Hall, 3.0f); s.duck = duck;
+                juce::Random rng (5);
+                std::vector<float> L (480), R (480);
+                double ed = 0, ea = 0;
+                for (int blk = 0; blk < 400; ++blk) // 2 s noise (-12 dBFS), 2 s silence
+                {
+                    for (int i = 0; i < 480; ++i) { const float v = blk < 200 ? (rng.nextFloat() - 0.5f) * 0.5f : 0.0f; L[(size_t) i] = v; R[(size_t) i] = v; }
+                    float* ch[2] = { L.data(), R.data() };
+                    e.process (ch, 2, 2, 480, s);
+                    double en = 0; for (int i = 0; i < 480; ++i) en += (double) L[(size_t) i] * L[(size_t) i] + (double) R[(size_t) i] * R[(size_t) i];
+                    if (blk >= 100 && blk < 200) ed += en;
+                    if (blk >= 300 && blk < 400) ea += en;
+                }
+                during = 10 * std::log10 (ed + 1e-30); after = 10 * std::log10 (ea + 1e-30);
+            };
+            double d0, a0, d1, a1;
+            run (0.0f, d0, a0);
+            run (1.0f, d1, a1);
+            check (d1 - d0 <= -15.0, "Ducking 100 %: reverben trekker seg unna mens det spilles", f2 (d1 - d0) + " dB");
+            check (std::abs (a1 - a0) <= 1.5, "Ducking 100 %: halen kommer tilbake etterpå", f2 (a1 - a0) + " dB");
+        }
+        { // Freeze: holds the tail, ignores new input, and lets go again
+            aura::Engine e; e.prepare (FS);
+            auto s = settingsFor (aura::Hall, 2.0f, 0.5f, 0.5f);
+            juce::Random rng (9);
+            std::vector<float> L (480), R (480);
+            std::vector<double> lev;
+            bool finite = true;
+            for (int blk = 0; blk < 4000; ++blk) // 1 s noise, freeze, 30 s held (loud input 10-11 s), release
+            {
+                s.freeze = blk >= 100 && blk < 3200;
+                const bool loud = blk < 100 || (blk >= 1000 && blk < 1100);
+                for (int i = 0; i < 480; ++i) { L[(size_t) i] = loud ? rng.nextFloat() - 0.5f : 0.0f; R[(size_t) i] = loud ? rng.nextFloat() - 0.5f : 0.0f; }
+                float* ch[2] = { L.data(), R.data() };
+                e.process (ch, 2, 2, 480, s);
+                double en = 0;
+                for (int i = 0; i < 480; ++i) { en += (double) L[(size_t) i] * L[(size_t) i]; finite = finite && std::isfinite (L[(size_t) i]); }
+                lev.push_back (10 * std::log10 (en / 480 + 1e-30));
+            }
+            auto avg = [&] (int b0, int b1) { double m = 0; for (int b = b0; b < b1; ++b) m += lev[(size_t) b]; return m / (b1 - b0); };
+            const double held = avg (3000, 3200) - avg (150, 250);
+            const double loudIn = avg (1000, 1100) - avg (900, 1000);
+            const double released = avg (3900, 4000) - avg (3000, 3200);
+            check (finite, "Freeze: ingen NaN", finite ? "ok" : "NaN");
+            check (held > -10.0 && held < 1.0, "Freeze: halen holdes i 30 s", f2 (held) + " dB");
+            check (std::abs (loudIn) <= 1.0, "Freeze: ny lyd slipper ikke inn", f2 (loudIn) + " dB");
+            check (released < -50.0, "Freeze av: halen dør ut igjen", f2 (released) + " dB etter 8 s");
+        }
+    }
+
     if (section ("start og nivå"))
     {
         const double plate = onsetMs (render (settingsFor (aura::Plate, 2.0f), 0.3));
@@ -316,7 +476,10 @@ int main (int argc, char** argv)
             {
                 s.algo = rng.nextInt (aura::numAlgos); s.preDelayMs = rng.nextFloat() * 250; s.decayS = 0.2f + rng.nextFloat() * 19.8f;
                 s.size = rng.nextFloat(); s.tone = rng.nextFloat() * 2 - 1; s.lowCutHz = 20 + rng.nextFloat() * 580; s.mod = rng.nextFloat();
+                s.bassMul = 0.25f + rng.nextFloat() * 3.75f; s.highCutHz = 1000 + rng.nextFloat() * 19000; s.earlyLate = rng.nextFloat() * 2 - 1;
+                s.width = rng.nextFloat() * 2; s.duck = rng.nextFloat(); s.freeze = rng.nextFloat() < 0.2f;
             }
+            if (blk == 2000) { s.freeze = false; s.duck = 0.0f; }
             float* ch[2] = { L.data(), R.data() };
             e.process (ch, 2, 2, 480, s);
             for (int i = 0; i < 480; ++i)
