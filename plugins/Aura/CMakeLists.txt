@@ -23,3 +23,7 @@ target_sources(Aura PRIVATE
     Source/PluginEditor.cpp)
 
 sbaudio_configure_plugin(Aura)
+
+if(SBAUDIO_TESTS)
+    add_subdirectory(tests)
+endif()

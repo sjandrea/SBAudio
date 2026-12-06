@@ -60,7 +60,7 @@ Velg i menyen øverst (eller bla med `<` `>`). Fabrikkpresetene vises også i Lo
 ## Bruk i Logic Pro
 
 1. Lag en aux: velg sporet, og under **Sends** velger du en ledig bus (f.eks. *Bus 1*). Logic lager en aux-kanal.
-2. Sett **Aura** som insert på aux-kanalen (*Audio Units → SB Audio → Aura*).
+2. Sett **Aura** som insert på aux-kanalen (*Audio Units → SLOWHAND → Aura*).
 3. Velg en preset, og skru opp send-nivået på sporet til reverben ligger der du vil ha den.
 4. Juster **Decay** etter tempoet og **Pre-delay** etter hvor tydelig vokalen skal stå. Mengden reverb styrer du
    med send-nivået og fadere på aux-kanalen.
@@ -82,18 +82,25 @@ Se rotens `README.md` for krav og detaljer.
 
 ## Teknisk
 
-- Feedback delay network med 8 linjer og Hadamard-matrise, og fire allpass-diffusorer per kanal på inngangen.
-- Hver linje har en allpass inne i sløyfen, som gir høy ekkotetthet.
-- Modulerte forsinkelseslinjer med Hermite-interpolasjon gir en jevn, chorus-aktig hale.
+- Feedback delay network med 16 linjer og Hadamard-matrise, og fire allpass-diffusorer per kanal på inngangen.
+- Hver linje har to allpass-filtre inne i sløyfen. Det gir høy ekkotetthet og nok resonanser til at også små rom
+  (Ambience, Room) låter jevnt og ikke metallisk.
+- Forsinkelseslinjene moduleres med langsomme, tilfeldige bevegelser (ikke en fast LFO). Det gir en jevn, levende
+  hale uten periodisk chorus eller sug. Hermite-interpolasjon.
 - Etterklangstiden styres i tre bånd: bunn, mellomtone og diskant har hver sin RT60.
-- Tidlige refleksjoner er et flertapp-mønster per type som skaleres med Size.
+- Tidlige refleksjoner: eget mønster per type (24 tapper per side) som skaleres med Size. Hver linje i nettverket
+  mates med sine egne refleksjoner, så halen bygger seg naturlig opp fra refleksjonene uten å arve kamfiltrering.
+- Plate svarer umiddelbart: den diffuse inngangen går rett ut mens halen bygger seg opp.
 - Pre-delay krysstoner mellom to lesehoder ved endring, så den kan automatiseres uten klikk og pitch-svinger.
 - Nivået er kalibrert, så typene ligger innenfor ca. ±2 dB av hverandre.
 - Ingen latens. Mono inn → stereo ut støttes.
-- CPU: ca. 1 % av én kjerne (Apple Silicon, stereo, 48 kHz).
+- CPU: ca. 1,5 % av én kjerne (Apple Silicon, stereo, 48 kHz).
 - Målt etterklangstid følger Decay, og pluginen er stabil helt opp til 20 s.
+- Kvalitetstester i `tests/` (kjøres av `scripts/build.sh`): farging i halen sammenlignet med en ideell hale,
+  jevnhet per oktavbånd, decay-nøyaktighet for alle typer og størrelser, umiddelbar start på Plate, nivå,
+  stabilitet ved vill automasjon og CPU. Bygget stopper hvis noe av dette går tilbake.
 - Kilde: `shared/sbaudio_common/dsp/sbaudio_ReverbEngine.h` (DSP, deles med Nordlys), `Source/PluginProcessor.*` (parametere), `Source/PluginEditor.*` (GUI),
-  `Source/FactoryPresets.h` (presets).
+  `Source/FactoryPresets.h` (presets), `tests/AuraTests.cpp` (målinger).
 
 Waves, Atlas, Valhalla og EMT er varemerker for sine respektive eiere. Aura er en egen konstruksjon og ingen kopi
 eller modellering av noe bestemt produkt.

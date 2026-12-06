@@ -3,24 +3,28 @@
 #include <juce_audio_basics/juce_audio_basics.h>
 #include <array>
 #include <cmath>
+#include <cstdint>
 #include <vector>
 
-/*  Aura reverb engine.
+/*  Aura reverb engine (v2).
 
     Signal flow (per channel pair):
       input -> low cut (HPF 12 dB/oct) -> bandwidth (LPF 12 dB/oct, set by Tone)
-            -> pre-delay line -> early reflections (multi-tap, per algorithm)
+            -> pre-delay line -> early reflections (24 taps per side, own pattern per algorithm)
+                              -> late input = direct + early reflections (natural build-up)
                               -> input diffusion (4 allpasses per channel)
-                              -> 8-line feedback delay network
-                                   * modulated delay reads (chorused tail)
-                                   * in-loop allpass per line (echo density)
+                              -> 16-line feedback delay network
+                                   * delay reads modulated by smooth random walks (no periodic swell)
+                                   * two in-loop allpasses per line (high echo density from the start)
                                    * three-band decay (bass / mid / high RT60)
-                                   * Hadamard mixing matrix
-            -> early + late, optional colour EQ -> 100 % wet output
+                                   * 16 x 16 Hadamard mixing matrix
+            -> early + late (+ diffused input for instant plate onset), optional colour EQ -> 100 % wet
 
     Everything is recomputed per 32-sample sub-block from smoothed targets, so all
     controls can be moved and automated without clicks. Changing algorithm fades the
     output out, clears the network and fades back in.
+
+    Quality targets are checked by plugins/Aura/tests (colouration, tail smoothness, decay accuracy).
 */
 namespace aura
 {
@@ -49,9 +53,9 @@ namespace aura
         float diffusion;     // input diffusion allpass coefficient
         float diffScale;     // input diffusion length multiplier
         float loopDiff;      // in-loop allpass coefficient
-        float erLevel;       // early reflections level
+        float erLevel;       // early reflections level (output)
         float lateLevel;     // late tail level
-        float erScale;       // early reflection time spread
+        float erScale;       // early reflection time spread (x size)
         float bassMult;      // RT60 multiplier below bassXover
         float bassXover;     // Hz
         float hfXover;       // Hz, damping crossover
@@ -59,37 +63,91 @@ namespace aura
         float bandwidth;     // Hz, input LPF at Tone 0
         float bandwidthMax;  // Hz, upper limit for the input LPF
         float modDepthMs;    // modulation depth at Mod 100 %
-        float modRate;       // Hz, base LFO rate
+        float modRate;       // Hz, mean rate of the random walks
         float outGain;       // level calibration
         float colourDb;      // mid-range colour (Vintage)
+        float directToLate;  // direct (pre-delayed) signal into the late network
+        float erToLate;      // early reflections into the late network (build-up)
+        float directOut;     // diffused input straight to the output (instant onset)
     };
 
     inline const AlgoConfig& config (int a)
     {
         static const AlgoConfig cfg[numAlgos] = {
-            //  line  diff  dScl  loop  er    late  erSc  bass  bX     hfX     dark  mid   brt   bw       bwMax    mod   rate  out    col
-            {   0.22f,0.60f,0.45f,0.30f,1.00f,0.55f,0.35f,1.00f,200.0f,4500.0f,0.30f,0.60f,0.90f,13000.0f,20000.0f,0.12f,0.90f,0.63f, 0.0f }, // Ambience
-            {   0.38f,0.62f,0.65f,0.40f,0.85f,0.80f,0.60f,1.00f,200.0f,3800.0f,0.30f,0.55f,0.88f,11000.0f,20000.0f,0.18f,0.70f,0.64f, 0.0f }, // Room
-            {   0.56f,0.66f,0.85f,0.50f,0.55f,1.00f,0.90f,1.10f,220.0f,3500.0f,0.28f,0.55f,0.85f,10000.0f,18000.0f,0.30f,0.60f,0.62f, 0.0f }, // Chamber
-            {   1.00f,0.70f,1.00f,0.55f,0.35f,1.00f,1.40f,1.25f,250.0f,3000.0f,0.25f,0.50f,0.80f, 9000.0f,18000.0f,0.45f,0.45f,0.87f, 0.0f }, // Hall
-            {   0.55f,0.75f,0.55f,0.65f,0.00f,1.00f,0.00f,0.85f,300.0f,6000.0f,0.40f,0.70f,0.95f,14000.0f,20000.0f,0.30f,0.80f,0.67f, 0.0f }, // Plate
-            {   0.80f,0.50f,1.00f,0.35f,0.25f,1.00f,1.00f,1.10f,250.0f,2500.0f,0.25f,0.45f,0.70f, 7500.0f,10500.0f,0.65f,0.35f,0.78f, 2.5f }, // Vintage
+            //  line  diff  dScl  loop  er    late  erSc  bass  bX     hfX     dark  mid   brt   bw       bwMax    mod   rate  out    col   d>L   er>L  dOut
+            {   0.46f,0.62f,0.50f,0.55f,0.90f,0.60f,0.32f,1.00f,200.0f,4500.0f,0.30f,0.60f,0.90f,13000.0f,20000.0f,0.12f,0.90f,0.78f, 0.0f, 0.60f,0.80f,0.00f }, // Ambience
+            {   0.48f,0.64f,0.70f,0.55f,0.80f,0.80f,0.55f,1.00f,200.0f,3800.0f,0.30f,0.55f,0.88f,11000.0f,20000.0f,0.18f,0.70f,0.78f, 0.0f, 0.60f,0.80f,0.00f }, // Room
+            {   0.72f,0.68f,0.85f,0.60f,0.55f,1.00f,0.80f,1.10f,220.0f,3500.0f,0.28f,0.55f,0.85f,10000.0f,18000.0f,0.30f,0.60f,0.71f, 0.0f, 0.70f,0.70f,0.00f }, // Chamber
+            {   1.00f,0.70f,1.00f,0.60f,0.40f,1.00f,1.00f,1.25f,250.0f,3000.0f,0.25f,0.50f,0.80f, 9000.0f,18000.0f,0.45f,0.45f,0.93f, 0.0f, 0.45f,1.00f,0.00f }, // Hall
+            {   0.58f,0.75f,1.60f,0.65f,0.00f,1.00f,0.00f,0.85f,300.0f,6000.0f,0.40f,0.70f,0.95f,14000.0f,20000.0f,0.30f,0.80f,0.62f, 0.0f, 1.00f,0.00f,0.35f }, // Plate
+            {   0.80f,0.50f,1.00f,0.45f,0.25f,1.00f,0.90f,1.10f,250.0f,2500.0f,0.25f,0.45f,0.70f, 7500.0f,10500.0f,0.65f,0.35f,0.84f, 2.5f, 0.80f,0.50f,0.00f }, // Vintage
         };
         return cfg[juce::jlimit (0, numAlgos - 1, a)];
     }
 
-    inline constexpr int numLines = 8;
-    inline constexpr float lineMs[numLines]     = { 31.7f, 37.3f, 41.9f, 47.9f, 53.3f, 59.1f, 66.7f, 73.1f };
-    inline constexpr float loopApMs[numLines]   = { 3.1f, 4.3f, 5.3f, 6.7f, 7.1f, 8.9f, 9.7f, 11.3f };
-    inline constexpr float diffMsL[4]           = { 1.31f, 2.17f, 3.71f, 5.29f };
-    inline constexpr float diffMsR[4]           = { 1.49f, 2.41f, 3.43f, 5.67f };
+    inline constexpr int numLines = 16;
+    inline constexpr float lineMs[numLines]   = { 23.3f, 25.9f, 28.1f, 30.7f, 33.4f, 36.1f, 39.2f, 42.3f,
+                                                  45.7f, 49.3f, 53.1f, 57.4f, 61.9f, 66.8f, 72.1f, 77.9f };
+    inline constexpr float loopApMsA[numLines] = { 7.9f, 3.3f, 6.1f, 4.7f, 8.3f, 3.9f, 5.3f, 9.1f,
+                                                   4.1f, 7.3f, 3.1f, 6.7f, 5.9f, 8.9f, 4.3f, 7.1f };
+    inline constexpr float loopApMsB[numLines] = { 2.3f, 4.9f, 1.7f, 3.7f, 2.9f, 5.3f, 2.1f, 3.1f,
+                                                   5.1f, 1.9f, 4.4f, 2.6f, 3.9f, 1.5f, 4.7f, 2.7f };
+    inline constexpr float diffMsL[4] = { 1.31f, 2.17f, 3.71f, 5.29f };
+    inline constexpr float diffMsR[4] = { 1.49f, 2.41f, 3.43f, 5.67f };
 
-    inline constexpr int numTaps = 12;
-    inline constexpr float tapMsL[numTaps] = { 4.3f, 7.9f, 11.2f, 15.8f, 19.4f, 23.9f, 29.3f, 34.1f, 41.0f, 47.7f, 55.6f, 63.2f };
-    inline constexpr float tapMsR[numTaps] = { 5.1f, 8.8f, 12.9f, 14.6f, 21.3f, 26.2f, 31.0f, 37.8f, 43.5f, 50.9f, 58.1f, 67.0f };
-    inline constexpr float tapSign[numTaps] = { 1, -1, 1, 1, -1, 1, -1, -1, 1, -1, 1, -1 };
+    //==========================================================================
+    // Early reflections: a fixed, seeded pattern per algorithm (times at size multiplier 1).
+    inline constexpr int numTaps = 24;
 
-    inline float tapGain (int k) { return std::pow (1.0f - (float) k / 14.0f, 1.6f) * 0.55f; }
+    struct ErPattern
+    {
+        float ms[2][numTaps] {};
+        float gain[2][numTaps] {};
+    };
+
+    inline const ErPattern& erPattern (int a)
+    {
+        struct Shape { float firstMs, spanMs, curve, endGain, rise; uint32_t seed; };
+        //                                first  span   curve end   rise   seed
+        static const Shape shapes[numAlgos] = { { 0.7f, 22.0f, 1.00f, 0.25f, 0.00f, 11u },   // Ambience: dense, short
+                                                { 2.5f, 48.0f, 1.25f, 0.30f, 0.00f, 23u },   // Room: walls first, then thinning out
+                                                { 1.5f, 38.0f, 1.00f, 0.35f, 0.00f, 37u },   // Chamber: even and dense
+                                                { 9.0f, 95.0f, 0.85f, 0.35f, 0.30f, 41u },   // Hall: sparse lateral reflections, builds up
+                                                { 1.0f, 10.0f, 1.00f, 0.50f, 0.00f, 53u },   // Plate: unused (erLevel 0)
+                                                { 6.0f, 60.0f, 1.00f, 0.30f, 0.10f, 67u } }; // Vintage
+        static const auto patterns = []
+        {
+            std::array<ErPattern, numAlgos> ps {};
+            for (int al = 0; al < numAlgos; ++al)
+            {
+                const auto& sh = shapes[al];
+                uint32_t st = sh.seed * 2654435761u + 1u;
+                auto rnd = [&st] { st ^= st << 13; st ^= st >> 17; st ^= st << 5; return (float) (st & 0xffffff) / 16777216.0f; };
+                for (int side = 0; side < 2; ++side)
+                {
+                    float energy = 0.0f;
+                    for (int k = 0; k < numTaps; ++k)
+                    {
+                        const float u = juce::jlimit (0.0f, 1.0f, ((float) k + 0.15f + 0.7f * rnd()) / (float) numTaps);
+                        const float t = std::pow (u, sh.curve);
+                        float g = std::pow (sh.endGain, t);
+                        if (sh.rise > 0.0f && t < sh.rise)
+                            g *= 0.35f + 0.65f * std::sin (t / sh.rise * juce::MathConstants<float>::pi * 0.5f);
+                        g *= 0.6f + 0.4f * rnd();
+                        if (rnd() < 0.45f) g = -g;
+                        ps[(size_t) al].ms[side][k] = sh.firstMs + sh.spanMs * t;
+                        ps[(size_t) al].gain[side][k] = g;
+                        energy += g * g;
+                    }
+                    const float norm = 1.0f / std::sqrt (std::max (1.0e-6f, energy));
+                    for (int k = 0; k < numTaps; ++k)
+                        ps[(size_t) al].gain[side][k] *= norm;
+                }
+            }
+            return ps;
+        }();
+        return patterns[(size_t) juce::jlimit (0, numAlgos - 1, a)];
+    }
 
     /** Size 0..1 -> delay multiplier 0.5..1.5 (exponential). */
     inline float sizeMultiplier (float size01) { return 0.5f * std::pow (3.0f, juce::jlimit (0.0f, 1.0f, size01)); }
@@ -201,6 +259,36 @@ namespace aura
         }
     };
 
+    /** Smooth random walk in -1..+1: new random target every segment, joined with smoothstep. */
+    struct RandomWalk
+    {
+        uint32_t state = 1;
+        float from = 0.0f, to = 0.0f, phase = 0.0f, inc = 0.0f, rateHz = 1.0f;
+
+        float nextRandom() noexcept
+        {
+            state ^= state << 13; state ^= state >> 17; state ^= state << 5;
+            return (float) (state & 0xffffff) / 16777216.0f;
+        }
+        void seed (uint32_t s, float startPhase) { state = s * 2654435761u + 7u; from = 2.0f * nextRandom() - 1.0f; to = 2.0f * nextRandom() - 1.0f; phase = startPhase; }
+        void newSegment (double fs) noexcept
+        {
+            from = to;
+            // next target: random, but never a tiny step (keeps the motion even)
+            float t = 2.0f * nextRandom() - 1.0f;
+            if (std::abs (t - from) < 0.5f) t = from > 0.0f ? t - 0.75f : t + 0.75f;
+            to = juce::jlimit (-1.0f, 1.0f, t);
+            inc = (float) (rateHz * (0.7 + 0.6 * nextRandom()) / fs);
+        }
+        float tick (double fs) noexcept
+        {
+            phase += inc;
+            if (phase >= 1.0f) { phase -= 1.0f; newSegment (fs); }
+            const float p = phase;
+            return from + (to - from) * (p * p * (3.0f - 2.0f * p));
+        }
+    };
+
     //==========================================================================
     class Engine
     {
@@ -213,20 +301,22 @@ namespace aura
             fs = sampleRate;
             const float msToS = (float) fs * 0.001f;
 
-            // pre-delay + early reflections share one line per channel
-            const int preMax = (int) std::ceil ((maxPreDelayMs + 70.0f * 1.4f * 1.5f + 10.0f) * msToS);
+            // pre-delay + early reflections share one line per channel (longest ER pattern: Hall, ~104 ms x 1.5)
+            const int preMax = (int) std::ceil ((maxPreDelayMs + 110.0f * 1.5f + 10.0f) * msToS);
             pre[0].setMaxSamples (preMax);
             pre[1].setMaxSamples (preMax);
 
             for (int i = 0; i < numLines; ++i)
             {
                 lines[i].setMaxSamples ((int) std::ceil ((lineMs[i] * 1.5f + 3.0f) * msToS) + 8);
-                loopAp[i].prepare ((int) std::ceil (loopApMs[i] * msToS) + 2);
+                loopA[i].prepare ((int) std::ceil (loopApMsA[i] * msToS) + 2);
+                loopB[i].prepare ((int) std::ceil (loopApMsB[i] * msToS) + 2);
+                walk[i].seed ((uint32_t) (i + 1) * 977u, (float) i / (float) numLines);
             }
             for (int k = 0; k < 4; ++k)
             {
-                diffL[k].prepare ((int) std::ceil (diffMsL[k] * 1.2f * msToS) + 2);
-                diffR[k].prepare ((int) std::ceil (diffMsR[k] * 1.2f * msToS) + 2);
+                diffL[k].prepare ((int) std::ceil (diffMsL[k] * 1.7f * msToS) + 2);
+                diffR[k].prepare ((int) std::ceil (diffMsR[k] * 1.7f * msToS) + 2);
             }
             erSmear[0].prepare ((int) std::ceil (6.0f * msToS) + 2);
             erSmear[1].prepare ((int) std::ceil (6.0f * msToS) + 2);
@@ -239,7 +329,8 @@ namespace aura
         {
             for (auto& p : pre) p.clear();
             for (auto& l : lines) l.clear();
-            for (auto& a : loopAp) a.line.clear();
+            for (auto& a : loopA) a.line.clear();
+            for (auto& a : loopB) a.line.clear();
             for (auto& a : diffL) a.line.clear();
             for (auto& a : diffR) a.line.clear();
             for (auto& a : erSmear) a.line.clear();
@@ -302,14 +393,19 @@ namespace aura
         {
             algo = juce::jlimit (0, numAlgos - 1, a);
             cfg = &config (algo);
+            er = &erPattern (algo);
             const float msToS = (float) fs * 0.001f;
             for (int k = 0; k < 4; ++k)
             {
                 diffL[k].len = std::max (1, (int) std::lround (diffMsL[k] * cfg->diffScale * msToS));
                 diffR[k].len = std::max (1, (int) std::lround (diffMsR[k] * cfg->diffScale * msToS));
             }
+            const float apScale = std::sqrt (cfg->lineScale);
             for (int i = 0; i < numLines; ++i)
-                loopAp[i].len = std::max (1, (int) std::lround (loopApMs[i] * std::sqrt (cfg->lineScale) * msToS));
+            {
+                loopA[i].len = std::max (1, (int) std::lround (loopApMsA[i] * apScale * msToS));
+                loopB[i].len = std::max (1, (int) std::lround (loopApMsB[i] * apScale * msToS));
+            }
             erSmear[0].len = std::max (1, (int) std::lround (3.3f * msToS));
             erSmear[1].len = std::max (1, (int) std::lround (4.1f * msToS));
 
@@ -369,7 +465,7 @@ namespace aura
             for (int i = 0; i < numLines; ++i)
             {
                 baseLen[i] = std::max (8.0f, lineMs[i] * c.lineScale * sizeMul * msToS);
-                const float loopSamples = baseLen[i] + (float) loopAp[i].len;
+                const float loopSamples = baseLen[i] + (float) (loopA[i].len + loopB[i].len);
                 auto g = [&] (float rt60) { return std::min (0.9995f, std::pow (10.0f, -3.0f * loopSamples / (rt60 * (float) fs))); };
                 gMid[i]  = g (rt);
                 gBass[i] = g (rt * c.bassMult);
@@ -381,7 +477,7 @@ namespace aura
             modDepth = c.modDepthMs * sm.mod * msToS;
             const float rateScale = 0.6f + 0.8f * sm.mod;
             for (int i = 0; i < numLines; ++i)
-                lfoInc[i] = juce::MathConstants<float>::twoPi * c.modRate * rateScale * (0.71f + 0.083f * (float) i) / (float) fs;
+                walk[i].rateHz = c.modRate * rateScale * (0.75f + 0.035f * (float) i);
 
             // output level: calibrated so a long hall is not much louder than a short room
             outGain = c.outGain * std::pow (std::max (0.2f, rt) / 2.0f, -0.35f);
@@ -390,31 +486,29 @@ namespace aura
             preXfStep = 1.0f / (0.03f * (float) fs);
         }
 
-        static void hadamard8 (float* x) noexcept
+        static void hadamard16 (float* x) noexcept
         {
-            for (int h = 1; h < 8; h <<= 1)
-                for (int i = 0; i < 8; i += h << 1)
+            for (int h = 1; h < numLines; h <<= 1)
+                for (int i = 0; i < numLines; i += h << 1)
                     for (int j = i; j < i + h; ++j)
                     {
-                        const float a = x[j], b = x[j + h];
-                        x[j] = a + b;
-                        x[j + h] = a - b;
+                        const float p = x[j], q = x[j + h];
+                        x[j] = p + q;
+                        x[j + h] = p - q;
                     }
-            constexpr float norm = 0.35355339059f; // 1/sqrt(8)
-            for (int i = 0; i < 8; ++i) x[i] *= norm;
+            for (int i = 0; i < numLines; ++i) x[i] *= 0.25f; // 1/sqrt(16)
         }
 
-        void readPre (float p, float& dl, float& dr, float& erL, float& erR) const noexcept
+        /** Reads the direct sound and every early-reflection tap (kept per tap: each FDN line is fed its own taps). */
+        void readPre (float p, float& dl, float& dr, float (&taps)[2][numTaps]) const noexcept
         {
             dl = pre[0].read (p);
             dr = pre[1].read (p);
-            erL = erR = 0.0f;
-            if (cfg->erLevel > 0.0f)
+            if (cfg->erLevel > 0.0f || cfg->erToLate > 0.0f)
                 for (int k = 0; k < numTaps; ++k)
                 {
-                    const float gk = tapGain (k) * tapSign[k];
-                    erL += gk * pre[0].read (p + tapMsL[k] * erTimeMul);
-                    erR += gk * pre[1].read (p + tapMsR[k] * erTimeMul);
+                    taps[0][k] = er->gain[0][k] * pre[0].read (p + er->ms[0][k] * erTimeMul);
+                    taps[1][k] = er->gain[1][k] * pre[1].read (p + er->ms[1][k] * erTimeMul);
                 }
         }
 
@@ -428,29 +522,37 @@ namespace aura
             pre[0].push (xl);
             pre[1].push (xr);
 
-            float dl, dr, erL, erR;
-            readPre (preA, dl, dr, erL, erR);
+            const bool useEr = c.erLevel > 0.0f || c.erToLate > 0.0f;
+            float dl, dr;
+            readPre (preA, dl, dr, tapsA);
             if (preXfading)
             {
-                float bl, br, bel, ber;
-                readPre (preB, bl, br, bel, ber);
+                float bl, br;
+                readPre (preB, bl, br, tapsB);
                 const float w = preXf;
                 dl += (bl - dl) * w;  dr += (br - dr) * w;
-                erL += (bel - erL) * w;  erR += (ber - erR) * w;
+                if (useEr)
+                    for (int k = 0; k < numTaps; ++k)
+                    {
+                        tapsA[0][k] += (tapsB[0][k] - tapsA[0][k]) * w;
+                        tapsA[1][k] += (tapsB[1][k] - tapsA[1][k]) * w;
+                    }
                 preXf += preXfStep;
                 if (preXf >= 1.0f) { preA = preB; preXfading = false; }
             }
 
-            if (c.erLevel > 0.0f)
+            float erL = 0.0f, erR = 0.0f;
+            if (useEr)
             {
+                float cl = 0.0f, cr = 0.0f;
+                for (int k = 0; k < numTaps; ++k) { cl += tapsA[0][k]; cr += tapsA[1][k]; }
                 // a little cross-feed keeps the image coherent
-                const float cl = erL, cr = erR;
                 erL = erSmear[0].process (cl + 0.25f * cr, 0.5f);
                 erR = erSmear[1].process (cr + 0.25f * cl, 0.5f);
             }
 
-            // input diffusion
-            float sl = dl, sr = dr;
+            // late input: diffused direct sound; the reflections are fed per line below
+            float sl = c.directToLate * dl, sr = c.directToLate * dr;
             for (int k = 0; k < 4; ++k)
             {
                 sl = diffL[k].process (sl, c.diffusion);
@@ -461,12 +563,10 @@ namespace aura
             float y[numLines];
             for (int i = 0; i < numLines; ++i)
             {
-                lfoPhase[i] += lfoInc[i];
-                if (lfoPhase[i] > juce::MathConstants<float>::twoPi) lfoPhase[i] -= juce::MathConstants<float>::twoPi;
-                const float m = std::sin (lfoPhase[i]) * 0.7f + std::sin (2.17f * lfoPhase[i] + (float) i) * 0.3f;
-                const float d = baseLen[i] + modDepth * (1.0f + m);
-                float v = lines[i].read (d);
-                v = loopAp[i].process (v, c.loopDiff);
+                const float m = walk[i].tick (fs);
+                float v = lines[i].read (baseLen[i] + modDepth * (1.0f + m));
+                v = loopA[i].process (v, c.loopDiff);
+                v = loopB[i].process (v, -c.loopDiff);
 
                 // three-band decay
                 lpBass[i] += aBass * (v - lpBass[i]);
@@ -482,12 +582,18 @@ namespace aura
                 lateR += outSignR[i] * y[i];
             }
 
-            hadamard8 (y);
+            hadamard16 (y);
             for (int i = 0; i < numLines; ++i)
-                lines[i].push (y[i] + inject[i] * ((i & 1) ? sr : sl));
+            {
+                // each line gets its own pair of reflections, so their comb patterns do not add up coherently
+                const int side = i & 1;
+                const float erIn = useEr ? c.erToLate * 1.2f * (tapsA[side][i] + tapsA[side][i + 8]) : 0.0f;
+                lines[i].push (y[i] + inject[i] * (side ? sr : sl) + erIn);
+            }
 
-            float l = (c.erLevel * erL + c.lateLevel * lateL * 0.5f) * outGain;
-            float r = (c.erLevel * erR + c.lateLevel * lateR * 0.5f) * outGain;
+            constexpr float lateNorm = 0.3535534f; // keeps the late level of the 8-line v1 engine
+            float l = (c.erLevel * erL + c.lateLevel * lateL * lateNorm + c.directOut * sl) * outGain;
+            float r = (c.erLevel * erR + c.lateLevel * lateR * lateNorm + c.directOut * sr) * outGain;
             if (c.colourDb != 0.0f)
             {
                 l = colour[0].process (l);
@@ -501,14 +607,17 @@ namespace aura
         bool initialised = false;
         int algo = Hall, pendingAlgo = Hall;
         const AlgoConfig* cfg = &config (Hall);
+        const ErPattern* er = &erPattern (Hall);
         Settings sm;
         bool filtersDirty = true;
 
         DelayLine pre[2];
         DelayLine lines[numLines];
-        Allpass loopAp[numLines];
+        Allpass loopA[numLines], loopB[numLines];
         Allpass diffL[4], diffR[4], erSmear[2];
         Biquad lowCut[2], bandLp[2], colour[2];
+        RandomWalk walk[numLines];
+        float tapsA[2][numTaps] {}, tapsB[2][numTaps] {};
 
         float preA = 1.0f, preB = 1.0f, preXf = 0.0f, preXfStep = 0.001f;
         bool preXfading = false;
@@ -516,14 +625,14 @@ namespace aura
         float baseLen[numLines] {}, gMid[numLines] {}, gBass[numLines] {}, gHigh[numLines] {};
         float lpBass[numLines] {}, lpHigh[numLines] {};
         float aBass = 0.0f, aHigh = 0.0f;
-        float lfoPhase[numLines] { 0.0f, 0.8f, 1.6f, 2.4f, 3.2f, 4.0f, 4.8f, 5.6f };
-        float lfoInc[numLines] {};
 
         float fade = 1.0f, fadeStep = 0.001f;
         int fadeDir = 0;
 
-        static constexpr float inject[numLines]   = { 0.5f, 0.5f, -0.5f, 0.5f, 0.5f, -0.5f, -0.5f, -0.5f };
-        static constexpr float outSignL[numLines] = { 1, 1, -1, 1, -1, -1, 1, -1 };
-        static constexpr float outSignR[numLines] = { 1, -1, 1, 1, -1, 1, -1, -1 };
+        // injection and output taps: orthogonal, balanced sign patterns (Hadamard rows 7 and 11, scrambled)
+        static constexpr float inject[numLines]   = { 0.5f, 0.5f, -0.5f, 0.5f, 0.5f, -0.5f, -0.5f, -0.5f,
+                                                      -0.5f, 0.5f, 0.5f, -0.5f, 0.5f, -0.5f, 0.5f, 0.5f };
+        static constexpr float outSignL[numLines] = { 1, 1, -1, 1, 1, 1, -1, 1, 1, -1, 1, 1, 1, -1, -1, -1 };
+        static constexpr float outSignR[numLines] = { 1, 1, -1, 1, -1, -1, 1, -1, -1, 1, -1, -1, 1, -1, -1, -1 };
     };
 }

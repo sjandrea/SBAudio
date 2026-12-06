@@ -128,7 +128,7 @@ namespace auraui
         }
 
         // late tail: build-up then linear (in dB) decay
-        const float onset = pre + aura::lineMs[0] * c.lineScale * sizeMul * 0.0005f;
+        const float onset = pre + (c.directOut > 0.0f ? 0.0f : aura::lineMs[0] * c.lineScale * sizeMul * 0.0005f);
         const float build = 0.012f + 0.06f * c.lineScale * sizeMul;
         const float peakDb = -6.0f + 20.0f * std::log10 (jmax (0.05f, c.lateLevel));
         auto lateDb = [&] (float t, float rt)
@@ -181,12 +181,17 @@ namespace auraui
         if (c.erLevel > 0.0f)
         {
             const float erMul = c.erScale * sizeMul * 0.001f;
+            const auto& er = aura::erPattern (s.algo);
+            float gMax = 1.0e-6f;
+            for (int side = 0; side < 2; ++side)
+                for (int k = 0; k < aura::numTaps; ++k)
+                    gMax = jmax (gMax, std::abs (er.gain[side][k]));
             for (int k = 0; k < aura::numTaps; ++k)
             {
                 for (int side = 0; side < 2; ++side)
                 {
-                    const float t = pre + (side == 0 ? aura::tapMsL[k] : aura::tapMsR[k]) * erMul;
-                    const float db = -3.0f + 20.0f * std::log10 (jmax (1.0e-3f, aura::tapGain (k) / aura::tapGain (0) * c.erLevel));
+                    const float t = pre + er.ms[side][k] * erMul;
+                    const float db = -3.0f + 20.0f * std::log10 (jmax (1.0e-3f, std::abs (er.gain[side][k]) / gMax * c.erLevel));
                     const float x = tx (t);
                     g.setColour (auraWarm.withAlpha (side == 0 ? 0.9f : 0.55f));
                     g.drawLine (x, plot.getBottom(), x, dy (db), 1.4f);
