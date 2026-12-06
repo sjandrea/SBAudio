@@ -440,6 +440,39 @@ namespace nordlys
                 .mod (srcLfo1, dstPan, 40.0f, 1).mod (srcModWheel, dstLfo1Rate, -40.0f, 1)
                 .g (ParamIDs::velSens, 0.0f).chorus (55.0f, 5.0f, 25.0f).reverb (rRoom, 15.0f, 1.2f),
 
+            // 80s FM electric piano. The FM index (Shape) follows the filter envelope scaled by velocity,
+            // so each note starts bright and settles to a round sine – the defining trait of the classic FM EP.
+            // A = body (1:1, two slightly detuned voices), B = metallic tine (7:1, very short index envelope).
+            // Filters are off; the filter envelopes are used only as modulation sources.
+            B ("Keys – 80-talls FM-piano")
+                .g (ParamIDs::velSens, 80.0f).g (ParamIDs::master, 0.0f)
+                .osc (A, oscFM, wAnalog, 6.0f).l (A, lp::sym, fmSym (1)).uni (A, 2, 7.0f, 60.0f).filter (A, fltOff, 8000.0f, 0.0f)
+                .fenv (A, 0.0f, 1.0f, 900.0f, 0.0f, 300.0f).amp (A, 1.0f, 4500.0f, 15.0f, 450.0f).lfo (A, 1, 5.5f, lfoSine)
+                .osc (Bl, oscFM, wAnalog, 0.0f).l (Bl, lp::sym, fmSym (10)).filter (Bl, fltOff, 8000.0f, 0.0f)
+                .fenv (Bl, 0.0f, 1.0f, 120.0f, 0.0f, 80.0f).amp (Bl, 1.0f, 700.0f, 0.0f, 250.0f).l (Bl, lp::level, 40.0f)
+                .mod (srcFiltEnv, dstShape, 32.0f, 1, srcVelocity).mod (srcFiltEnv, dstShape, 55.0f, 2, srcVelocity)
+                .mod (srcVelocity, dstLevel, 50.0f, 2).mod (srcKey, dstShape, -6.0f, 1)
+                .mod (srcLfo1, dstPan, 45.0f, 0, srcModWheel).mod (srcOrbX, dstShape, 15.0f, 1)
+                .chorus (40.0f, 0.6f, 30.0f).delay (d8D, 10.0f, 25.0f, 4000.0f).reverb (rPlate, 18.0f, 1.8f),
+
+            // Tine electric piano in the Rhodes style. A = tonebar/tine body: low FM index that rises with
+            // velocity (soft = round, hard = "bark"), slower index decay than the FM piano, a little drive and a
+            // 12 dB filter that opens with velocity. B = the short bell-like tine strike. Mod wheel = suitcase
+            // stereo tremolo, Orb X = more bark.
+            B ("Keys – Rhodes-stil")
+                .g (ParamIDs::velSens, 75.0f).g (ParamIDs::master, -2.0f)
+                .osc (A, oscFM, wAnalog, 3.0f).l (A, lp::sym, fmSym (1)).uni (A, 2, 4.0f, 40.0f).l (A, lp::drive, 15.0f)
+                .filter (A, fltLP12, 1500.0f, 5.0f).l (A, lp::fkey, 50.0f)
+                .fenv (A, 0.0f, 1.0f, 1800.0f, 10.0f, 400.0f).amp (A, 1.0f, 6000.0f, 0.0f, 350.0f).lfo (A, 1, 4.8f, lfoSine)
+                .osc (Bl, oscFM, wAnalog, 0.0f).l (Bl, lp::sym, fmSym (6)).filter (Bl, fltLP12, 6000.0f, 0.0f)
+                .fenv (Bl, 0.0f, 1.0f, 60.0f, 0.0f, 60.0f).amp (Bl, 1.0f, 350.0f, 0.0f, 150.0f).l (Bl, lp::level, 22.0f)
+                .l (Bl, lp::oct, 1.0f)
+                .mod (srcFiltEnv, dstShape, 22.0f, 1, srcVelocity).mod (srcVelocity, dstCutoff, 45.0f, 1)
+                .mod (srcFiltEnv, dstShape, 30.0f, 2, srcVelocity).mod (srcVelocity, dstLevel, 60.0f, 2)
+                .mod (srcLfo1, dstPan, 70.0f, 0, srcModWheel).mod (srcLfo1, dstLevel, 15.0f, 0, srcModWheel)
+                .mod (srcOrbX, dstShape, 12.0f, 1).mod (srcKey, dstShape, -4.0f, 1)
+                .chorus (15.0f, 0.4f, 20.0f).reverb (rRoom, 15.0f, 1.4f),
+
             B ("Keys – Pianopad")
                 .osc (A, oscFM, wAnalog, 20.0f).l (A, lp::sym, fmSym (1)).filter (A, fltOff, 8000.0f, 0.0f).amp (A, 2.0f, 3000.0f, 0.0f, 1000.0f)
                 .osc (Bl, oscWavetable, wAir, 50.0f).uni (Bl, 3, 10.0f, 80.0f).l (Bl, lp::level, 50.0f)

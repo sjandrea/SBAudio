@@ -65,14 +65,17 @@ Vinduet kan skaleres fra hjørnet nede til høyre. Klaviaturet nederst kan spill
 ## Presets
 
 Velg i menyen øverst (eller bla med `<` `>`). Menyen er delt i undermenyer etter kategori.
-Fabrikk-presetene vises også i Logics egen preset-meny. Totalt 92 presets:
+**Søk:** trykk forstørrelsesglasset (eller *Søk …* i menyen) og skriv deler av navnet eller kategorien, f.eks.
+«piano» eller «pad varm». Piltastene flytter, klikk prøver en preset uten å lukke søket, og dobbeltklikk eller Enter
+velger og lukker.
+Fabrikk-presetene vises også i Logics egen preset-meny. Totalt 94 presets:
 
 | Kategori | Presets |
 |---|---|
 | **Pad** (16) | Nordlys · Varm analog · Glassmorgen · Kor i katedral · Dyp drone · Vinterlys · Polarnatt · Sølvstrenger · Myk 80-talls · Pulserende · Fjellvann · Bølgende hav · Glødende kor · Lys og luft · Tidevann · Varm ballade |
 | **Tekstur** (11) | Granulær vind · Skimrende stjerner · Digitalt hav · Isflak · Regn på taket · Maskinrom · Hvisken · Krystallgrotte · Fjern radio · Stjernestøv · Puls i mørket |
 | **Atmosfære** (7) | Fjern tone · Nordlysdans · Dyp skog · Kosmisk drone · Sakral · Uro · Morgendis |
-| **Keys** (10) | Elektrisk piano · Glassklokker · Orgel · Vintage EP · Myk klokke-EP · Celesta · Vibrafon · Kirkeorgel · Rock-orgel · Pianopad |
+| **Keys** (12) | Elektrisk piano · Glassklokker · Orgel · Vintage EP · Myk klokke-EP · Celesta · Vibrafon · Kirkeorgel · Rock-orgel · 80-talls FM-piano · Rhodes-stil · Pianopad |
 | **Strings** (4) | Ensemble · Langsomme · Pizzicato · Høye fioliner |
 | **Brass** (3) | Synth-brass · Myke horn · Stab |
 | **Synth** (3) | Supersaw · Akkord-stab · Retro-poly |
@@ -81,6 +84,12 @@ Fabrikk-presetene vises også i Logics egen preset-meny. Totalt 92 presets:
 | **Lead** (9) | Nordlys-lead · Synkron kvadrat · Myk sinus · Skrikende sag · Fløyteaktig · Glide-lead · Chiptune · Kor-lead · Sekkepipe |
 | **Arp** (9) | Krystallpuls · Analog sekvens · Glassregn · Akkordpuls · Trioler i tåke · Rask sekvens · Klokkespill · Mørk bass-sekvens · Drømmende |
 | **FX** (4) | Oppsveip · Romvind · Laser · Sirene |
+
+**Keys – 80-talls FM-piano** er laget i ånden til det klassiske FM-el-pianoet fra 80-tallet: hardt anslag gir et lyst,
+metallisk «tine»-angrep som raskt blir til en rund tone. Modhjulet gir auto-pan-tremolo.
+
+**Keys – Rhodes-stil** er et tine-el-piano: spilt mykt er det rundt og varmt, hardt anslag gir den kjente «barken».
+Modhjulet gir stereo-tremolo som på et suitcase-piano, og Orb X gir mer bark.
 
 **Lead – Sekkepipe** har to bordun-lag (A3 og A2) som ligger fast på A uansett hvilken tone du spiller – spill melodien
 i A-mixolydisk (G-dur-skala med A som grunntone) for ekte sekkepipe-klang. Orb X skrur tenor-borduren ned.

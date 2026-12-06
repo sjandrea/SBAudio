@@ -9,7 +9,7 @@ README-er og brukertekster skrives på norsk, kode og kommentarer i koden kan v�
 - `cmake/SBAudio.cmake` – felles verdier (`SBAUDIO_COMPANY`, `SBAUDIO_MANUFACTURER`, `SBAUDIO_FORMATS`)
   og `sbaudio_configure_plugin(<target>)` med felles defines og lenking.
 - `shared/sbaudio_common/` – JUCE-modul med felles kode (farger, `sbaudio::LookAndFeel`, `sbaudio::uiFont`,
-  `sbaudio::PresetManager` + `sbaudio::PresetBar` for fabrikk-/brukerpresets, `sbaudio::Knob`,
+  `sbaudio::PresetManager` + `sbaudio::PresetBar` (med kategorimeny og søk) for fabrikk-/brukerpresets, `sbaudio::Knob`,
   `sbaudio::drawBrandTitle` for tittelen øverst til venstre («SLOWHAND» over «Navn TYPE»),
   `sbaudio::AnalyzerRing` for spektrumanalysatorer, `aura::Engine` reverb i `dsp/sbaudio_ReverbEngine.h`). Lenkes inn i alle plugins.
   Kode som brukes av to eller flere plugins flyttes hit.
