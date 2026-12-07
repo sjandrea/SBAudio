@@ -1,4 +1,5 @@
 #include "PluginProcessor.h"
+#include <future>
 #include "PluginEditor.h"
 #include "FactoryPresets.h"
 #include "CoreMLNetwork.h"
@@ -129,6 +130,7 @@ DeltaProcessor::~DeltaProcessor()
     worker.cancel = true;
     captureArmed = false;
     captureThread.stopThread (2000);
+    preSeparator.stopThread (60000);
     worker.stopThread (60000);
     {
         SpinLock::ScopedLockType l (audioSessionLock);
@@ -212,6 +214,11 @@ void DeltaProcessor::renderBlock (AudioBuffer<float>& buffer)
         {
             const float* l = buffer.getReadPointer (0);
             const float* r = buffer.getReadPointer (numCh - 1);
+            // offline bounce (faster than real time): nothing has to be in time here, so wait for
+            // the capture thread rather than lose blocks
+            if (isNonRealtime())
+                for (int k = 0; k < 5000 && (eventFifo.getFreeSpace() < 1 || captureFifo.getFreeSpace() < n); ++k)
+                    Thread::sleep (1);
             if (eventFifo.getFreeSpace() >= 1 && captureFifo.getFreeSpace() >= n)
             {
                 int s1, n1, s2, n2;
@@ -504,7 +511,7 @@ void DeltaProcessor::cancelJob() { worker.cancel = true; }
 void DeltaProcessor::setNetworkForTesting (std::shared_ptr<StemNetwork> n) { testNetwork = std::move (n); }
 void DeltaProcessor::setMaskNetworkForTesting (std::shared_ptr<MaskNetwork> n) { testMaskNetwork = std::move (n); }
 
-std::shared_ptr<MaskNetwork> DeltaProcessor::acquireMaskNetwork()
+std::shared_ptr<MaskNetwork> DeltaProcessor::acquireMaskNetwork (bool showStatus)
 {
     if (testMaskNetwork != nullptr || testNetwork != nullptr)
         return testMaskNetwork;
@@ -519,7 +526,7 @@ std::shared_ptr<MaskNetwork> DeltaProcessor::acquireMaskNetwork()
     if (! pkg.isDirectory())
         return nullptr;
     String error;
-    auto loaded = loadCoreMLMaskNetwork (pkg, error, [this] (const String& t) { setStatus (t, 0.02f); });
+    auto loaded = loadCoreMLMaskNetwork (pkg, error, [this, showStatus] (const String& t) { if (showStatus) setStatus (t, 0.02f); });
     if (loaded == nullptr)
     {
         DBG ("Delta: RoFormer unavailable, using Demucs: " << error);
@@ -581,6 +588,7 @@ void DeltaProcessor::startCapture()
     transportStoppedWhileCapturing = false;
     captureArmed = true;
     captureThread.startThread();
+    startPreSeparation();
     setStatus (u8 ("Opptak: start avspilling i Logic og spill gjennom delen du vil skille."), 0.0f);
 }
 
@@ -640,6 +648,131 @@ void DeltaProcessor::drainCapture()
     }
 }
 
+void DeltaProcessor::startPreSeparation()
+{
+    preSeparator.signalThreadShouldExit();
+    preSeparator.waitForThreadToExit (30000);
+    auto st = std::make_unique<PreSeparation>();
+    st->overlaps = getRenderSettings().maskOverlaps();
+    st->rate = capRate;
+    {
+        const ScopedLock sl (preLock);
+        pre = std::move (st);
+    }
+    preSeparatedSeconds = 0.0;
+    preSeparator.discard = false;
+    preSeparator.startThread (Thread::Priority::low);
+}
+
+std::unique_ptr<DeltaProcessor::PreSeparation> DeltaProcessor::takePreSeparation()
+{
+    preSeparator.signalThreadShouldExit();
+    preSeparator.waitForThreadToExit (60000);
+    const ScopedLock sl (preLock);
+    return std::move (pre);
+}
+
+void DeltaProcessor::PreSeparator::run()
+{
+    auto& o = owner;
+    std::unique_ptr<PreSeparation> st;
+    {
+        const ScopedLock sl (o.preLock);
+        st = std::move (o.pre);
+    }
+    if (st == nullptr)
+        return;
+    auto finish = [&]
+    {
+        if (discard.load())
+            return;
+        const ScopedLock sl (o.preLock);
+        if (o.pre == nullptr)
+            o.pre = std::move (st);
+    };
+
+    // only with the RoFormer (macOS 15+); Demucs separates afterwards as before.
+    // Loading the model here also saves that time when Logic stops.
+    st->net = o.acquireMaskNetwork (false);
+    if (st->net == nullptr)
+        return finish();
+
+    const bool identity = Resampler::isIdentity (st->rate, modelSampleRate);
+    std::unique_ptr<Resampler> rs;
+    if (! identity)
+        rs = std::make_unique<Resampler> (st->rate, modelSampleRate);
+    std::vector<float> rawL, rawR;
+    String err;
+
+    while (! threadShouldExit())
+    {
+        // 1. the part of the recording that can no longer change its 44.1 kHz version
+        int64 k0 = (int64) st->mixL.size(), k1 = k0, from = 0, have = 0;
+        {
+            const ScopedLock sl (o.captureLock);
+            if (o.capStart >= 0 && st->capStart >= 0 && o.capStart != st->capStart)
+            {
+                // the recording grew backwards (played from an earlier point): start over
+                st->prefix.clear();
+                st->mixL.clear(); st->mixR.clear();
+                k0 = k1 = 0;
+            }
+            st->capStart = o.capStart;
+            have = (int64) o.capL.size();
+            k1 = identity ? have : rs->safeOutputs (have);
+            if (k1 > k0 && o.capStart >= 0)
+            {
+                from = identity ? k0 : jmax<int64> (0, rs->firstInput (k0));
+                const int64 to = identity ? k1 : jmin (have, rs->lastInput (k1 - 1) + 1);
+                rawL.assign (o.capL.begin() + from, o.capL.begin() + to);
+                rawR.assign (o.capR.begin() + from, o.capR.begin() + to);
+            }
+            else
+            {
+                k1 = k0;
+            }
+        }
+        if (k1 > k0)
+        {
+            st->mixL.resize ((size_t) k1);
+            st->mixR.resize ((size_t) k1);
+            if (identity)
+            {
+                std::copy (rawL.begin(), rawL.end(), st->mixL.begin() + k0);
+                std::copy (rawR.begin(), rawR.end(), st->mixR.begin() + k0);
+            }
+            else
+            {
+                const float* x[2] = { rawL.data(), rawR.data() };
+                float* y[2] = { st->mixL.data() + k0, st->mixR.data() + k0 };
+                rs->process (x, 2, from, have, k0, (int) (k1 - k0), y);
+            }
+        }
+
+        // 2. every chunk that lies wholly inside it
+        const bool ok = extendMaskedPrefix (*st->net, st->prefix, st->overlaps, (int64) st->mixL.size(),
+            [&] (int64 start, int n, float* l, float* r)
+            {
+                std::copy (st->mixL.begin() + start, st->mixL.begin() + start + n, l);
+                std::copy (st->mixR.begin() + start, st->mixR.begin() + start + n, r);
+            },
+            [&]
+            {
+                // called before each chunk: show how far the separation has come
+                o.preSeparatedSeconds = (double) jmax<int64> (0, st->prefix.covered() - st->prefix.step) / modelSampleRate;
+                return threadShouldExit();
+            }, err);
+        if (! ok)
+        {
+            DBG ("Delta: separating while recording stopped: " << err);
+            st->prefix.clear();
+            break;
+        }
+        wait (250);
+    }
+    finish();
+}
+
 void DeltaProcessor::stopCapture (bool separateNow)
 {
     if (! captureArmed.exchange (false))
@@ -647,6 +780,7 @@ void DeltaProcessor::stopCapture (bool separateNow)
     autoCapture = false;
     captureThread.stopThread (2000);
     drainCapture();
+    preSeparator.signalThreadShouldExit();   // finishes its chunk; the separation job takes what it has
 
     auto src = std::make_shared<Source>();
     {
@@ -769,6 +903,12 @@ void DeltaProcessor::separate()
 void DeltaProcessor::runSeparation (std::shared_ptr<Source> src, RenderSettings settings)
 {
     const auto t0 = Time::getMillisecondCounterHiRes();
+    // chunks separated while Logic was playing (only used where their input is exactly the same)
+    std::unique_ptr<PreSeparation> early;
+    if (src->fromCapture && src->araKey == 0)
+        early = takePreSeparation();
+    preSeparatedSeconds = 0.0;
+
     auto s = std::make_shared<Session>();
     s->id = Session::newId();
     s->dir = Session::rootDirectory().getChildFile (s->id);
@@ -785,21 +925,23 @@ void DeltaProcessor::runSeparation (std::shared_ptr<Source> src, RenderSettings 
         setError (u8 ("Kunne ikke lage mappen ") + s->dir.getFullPathName());
         return;
     }
-    auto fail = [&] (const String& e)
-    {
-        s->dir.deleteRecursively();
-        if (worker.cancel.load()) setStatus (u8 ("Avbrutt."), 0.0f);
-        else setError (e);
-    };
 
-    setStatus (u8 ("Lagrer kilden …"), 0.0f);
+    // the source is written while the model runs
+    std::future<bool> sourceWritten = std::async (std::launch::async, [s, src]
     {
         auto w = createWriter (s->sourceFile(), s->sampleRate, true);
         AudioBuffer<float> scaled (src->audio);
         scaled.applyGain (rawScale);
-        if (w == nullptr || ! w->writeFromAudioSampleBuffer (scaled, 0, scaled.getNumSamples()))
-            return fail (u8 ("Kunne ikke skrive kildefilen."));
-    }
+        return w != nullptr && w->writeFromAudioSampleBuffer (scaled, 0, scaled.getNumSamples());
+    });
+    auto sourceOk = [&] { return sourceWritten.valid() ? sourceWritten.get() : true; };
+    auto fail = [&] (const String& e)
+    {
+        sourceOk();
+        s->dir.deleteRecursively();
+        if (worker.cancel.load()) setStatus (u8 ("Avbrutt."), 0.0f);
+        else setError (e);
+    };
 
     String err;
     setStatus (u8 ("Laster modellen …"), 0.02f);
@@ -819,25 +961,33 @@ void DeltaProcessor::runSeparation (std::shared_ptr<Source> src, RenderSettings 
     {
         auto mix44 = resample (src->audio, s->sampleRate, modelSampleRate);
         const String what = maskNet != nullptr ? u8 ("Skiller stemmer (BS-RoFormer)") : u8 ("Skiller stemmer (Demucs)");
-        const double sepStart = Time::getMillisecondCounterHiRes();
-        double lastEta = 0.0;
-        auto progress = [this, what, sepStart, &lastEta] (float p)
+        double lastEta = 0.0, tFirst = 0.0;
+        float pFirst = -1.0f;
+        auto progress = [this, what, &lastEta, &tFirst, &pFirst] (float p)
         {
-            // remaining time, once there is enough to go by
-            const double el = (Time::getMillisecondCounterHiRes() - sepStart) / 1000.0;
-            if (p > 0.04f && p < 1.0f && el - lastEta > 1.0)
+            // remaining time, from the pace since the first chunk done here (earlier ones may
+            // have been separated while recording)
+            const double now = Time::getMillisecondCounterHiRes() / 1000.0;
+            if (pFirst < 0.0f) { pFirst = p; tFirst = now; }
+            const double el = now - tFirst;
+            if (p - pFirst > 0.04f && p < 1.0f && el - lastEta > 1.0)
             {
                 lastEta = el;
-                const int left = (int) std::ceil (el / p * (1.0 - p));
+                const int left = (int) std::ceil (el / (p - pFirst) * (1.0 - p));
                 const String eta = left >= 60 ? String (left / 60) + " min " + String (left % 60) + " s" : String (left) + " s";
                 const ScopedLock sl (statusLock);
                 status.text = what + u8 (" – ca. ") + eta + u8 (" igjen");
             }
             return jobProgress (0.04f, 0.86f, p);
         };
+        int reused = 0;
         const bool ok = maskNet != nullptr
-                          ? delta::separateMasked (*maskNet, mix44, outs, settings.maskOverlaps(), progress, err)
+                          ? delta::separateMasked (*maskNet, mix44, outs, settings.maskOverlaps(), progress, err,
+                                                   early != nullptr ? &early->prefix : nullptr, &reused)
                           : delta::separate (*net, mix44, outs, settings.separation(), progress, err);
+        early.reset();
+        if (reused > 0)
+            DBG ("Delta: " << reused << " chunks separated while recording");
         if (! ok)
             return fail (u8 ("Skillingen feilet: ") + err);
     }
@@ -857,6 +1007,8 @@ void DeltaProcessor::runSeparation (std::shared_ptr<Source> src, RenderSettings 
             return fail (u8 ("Kunne ikke skrive stemmefilene."));
     }
 
+    if (! sourceOk())
+        return fail (u8 ("Kunne ikke skrive kildefilen."));
     if (! renderSession (*s, 1, settings, 0.88f, 1.0f))
         return fail (u8 ("Etterbehandlingen feilet."));
 
@@ -1403,6 +1555,9 @@ void DeltaProcessor::cancelCapture()
         return;
     captureThread.stopThread (2000);
     drainCapture();
+    preSeparator.discard = true;
+    preSeparator.signalThreadShouldExit();
+    preSeparatedSeconds = 0.0;
     const ScopedLock sl (captureLock);
     capL.clear(); capR.clear();
     capL.shrink_to_fit(); capR.shrink_to_fit();

@@ -21,12 +21,19 @@ Rundt modellen er Delta bygget av det beste fra de kjente verktøyene:
 1. Sett **Delta** som insert på sporet med miksen (*Audio Units → SLOWHAND → Delta*).
 2. Delta står straks klar til opptak (● i statuslinjen). Trykk **play** i Logic og spill gjennom sporet – eller
    bare delen du vil skille. Delta tar opp det som spilles, med posisjonen i tidslinjen (som Melodyne).
-3. Stopp avspillingen – eller la den gå forbi slutten av regionen. Delta skiller automatisk (en låt på 4 minutter tar
-   rundt 2 minutter på **Rask** på en M1 Pro; statuslinjen viser hvor lenge det er igjen, og første gang brukes noen
-   sekunder ekstra på å forberede modellen). Stopper du før 2 sekunder, fortsetter opptaket bare neste gang du trykker
+3. Stopp avspillingen – eller la den gå forbi slutten av regionen. Delta skiller **mens du spiller** (modellen er
+   raskere enn sanntid; statuslinjen viser «Skilt underveis»), så når du stopper, gjenstår bare de siste segmentene:
+   stemmene er klare rundt 20–25 sekunder etter stopp, uansett hvor lang låta er (på **Rask**, M1 Pro). Første gang
+   brukes noen sekunder ekstra på å forberede modellen. Stopper du før 2 sekunder, fortsetter opptaket bare neste gang du trykker
    play. Opptaket får navnet på sporet i Logic (f.eks. «Akustisk gitar 29.11 13.01»).
 4. Spill av i Logic: Delta erstatter sporets lyd med stemmene, sample-nøyaktig på samme sted. Utenfor det som er
    tatt opp slippes sporet gjennom som før.
+
+**Raskere enn sanntid – offline bounce:** i stedet for å trykke play, velg *File › Bounce › Project or Section …*
+med **Mode: Offline** (ta gjerne bort «Add to Apple Music Library»). Logic sender da hele sporet gjennom Delta på noen få
+sekunder (en låt på 53 s: under 2 s), og Delta skiller etterpå. Opptaket blir nøyaktig det samme som ved avspilling
+(målt 101 dB mot originalfilen – Delta venter heller enn å miste blokker). Bounce-fila trenger du ikke. Lønner seg mest
+for lange låter: avspillingen sparer du helt, men skillingen kan ikke gå samtidig.
 
 Et lagret prosjekt som allerede har stemmer, starter ikke nytt opptak. Vil du ta opp på nytt, trykk **● FANG OPP**.
 
@@ -120,6 +127,12 @@ Demucs-vektene og konverterer til `build/stemmodel/out/DeltaRoformer.mlpackage` 
   (`Source/StemDsp.h`, 136 dB mot PyTorch). Segmentering som `demucs.apply.apply_model`: 7,8 s segmenter med
   triangulære overganger, normalisering som `separate.py`, shifts med jevnt fordelte forskyvninger opptil 0,5 s.
 - **Resampling**: egen Kaiser-vindusbasert sinc (±32 nullgjennomganger, anti-alias), ~100 dB ren.
+- **Skilling under opptak** (BS-RoFormer): en egen tråd resampler opptaket etter hvert som det kommer, og kjører
+  modellen på hvert segment som er helt tatt opp (`extendMaskedPrefix` i `RoformerDsp.h`). Når Logic stopper, gjenbruker
+  `separateMasked` disse segmentene – bare hvis inngangen til hvert av dem er bit for bit den samme i det ferdige opptaket
+  (64-bits hash), ellers skilles alt på nytt. Resultatet er identisk med å skille alt etterpå. Kildefilen skrives
+  samtidig med modellen. Målt på et opptak på 53 s: 47 s → 23 s fra stopp til ferdig; resten er fast (de 3–4 siste
+  segmentene, lagring og forfining), så en låt på 4 minutter går fra rundt 3 minutter til rundt 25 sekunder.
 - **Forfining**: strømmende STFT (4096/1024, sqrt-Hann), vekter wᵢ = Pᵢ / ΣP. Myk: Yᵢ = Xᵢ + wᵢ · (miks − ΣX).
   Sterk: masker Pᵢ² / ΣP² brukt på originalens spektrum. Målt på vokal + akustisk gitar med fasit (RoFormer): gitar
   21,0 dB SDR med Myk mot 14,3 med Sterk, vokal 25,2 mot 18,5. Lead/kor: Avendano/Jot-senteruttrekk.

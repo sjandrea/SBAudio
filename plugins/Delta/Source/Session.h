@@ -11,6 +11,7 @@
 // The audio thread reads the finished stems through memory-mapped readers (no allocation, no locks).
 
 #include <juce_audio_formats/juce_audio_formats.h>
+#include <cstdlib>
 #include "StemDsp.h"
 
 namespace delta
@@ -83,6 +84,9 @@ namespace delta
     public:
         static juce::File rootDirectory()
         {
+            // tests point this at a private temp folder so they never touch the user's analyses
+            if (const char* over = std::getenv ("DELTA_SESSIONS_DIR"); over != nullptr && *over != 0)
+                return juce::File (juce::String (juce::CharPointer_UTF8 (over)));
             return juce::File::getSpecialLocation (juce::File::userApplicationDataDirectory)
                        .getChildFile ("Application Support/SLOWHAND/Delta/Sessions");
         }

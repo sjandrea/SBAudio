@@ -7,6 +7,7 @@
 #include "PluginProcessor.h"
 #include "PluginEditor.h"
 #include "CoreMLNetwork.h"
+#include "IsolatedSessions.h"
 
 juce::AudioProcessor* JUCE_CALLTYPE createPluginFilter();
 
@@ -516,6 +517,88 @@ namespace
             check (ok && e > 40.0, "RoFormer: kortere enn ett segment", fmt (e));
         }
 
+        // separating while recording: chunks done on a growing recording give exactly the same result
+        {
+            auto rec = testMusic (48000.0, 26.0, 61);              // as recorded at 48 kHz
+            auto full = resample (rec, 48000.0, 44100.0);
+            const int n44 = full.getNumSamples();
+            // the 44.1 kHz version built piece by piece while "recording" = resampling it all afterwards
+            Resampler rs (48000.0, 44100.0);
+            AudioBuffer<float> pieces (2, n44);
+            pieces.clear();
+            int64 made = 0;
+            for (int64 have = 7000; ; have = jmin<int64> (have + 37001, rec.getNumSamples()))
+            {
+                const int64 k1 = rs.safeOutputs (have);
+                if (k1 > made)
+                {
+                    const int64 from = jmax<int64> (0, rs.firstInput (made));
+                    const float* x[2] = { rec.getReadPointer (0) + from, rec.getReadPointer (1) + from };
+                    float* y[2] = { pieces.getWritePointer (0) + made, pieces.getWritePointer (1) + made };
+                    rs.process (x, 2, from, have, made, (int) (k1 - made), y);
+                    made = k1;
+                }
+                if (have == rec.getNumSamples()) break;
+            }
+            bool same = true;
+            for (int c = 0; c < 2; ++c)
+                for (int i = 0; i < (int) made && same; ++i)
+                    same = pieces.getSample (c, i) == full.getSample (c, i);
+            check (same && made > n44 - 100, "resampling i biter under opptak = hele etterpå (bit for bit)",
+                   String (made) + " av " + String (n44));
+
+            auto runPrefix = [&] (StubMaskNet& net, const AudioBuffer<float>& mixSoFar, MaskedPrefix& p)
+            {
+                String e;
+                for (int64 avail = 30000; ; avail = jmin<int64> (avail + 50000, mixSoFar.getNumSamples()))
+                {
+                    extendMaskedPrefix (net, p, 2, avail, [&] (int64 st, int nn, float* l, float* r)
+                    {
+                        std::copy (mixSoFar.getReadPointer (0) + st, mixSoFar.getReadPointer (0) + st + nn, l);
+                        std::copy (mixSoFar.getReadPointer (1) + st, mixSoFar.getReadPointer (1) + st + nn, r);
+                    }, nullptr, e);
+                    if (avail == mixSoFar.getNumSamples()) break;
+                }
+            };
+            auto identical = [] (const std::array<AudioBuffer<float>, numModelSources>& a, const std::array<AudioBuffer<float>, numModelSources>& b)
+            {
+                for (int m = 0; m < numModelSources; ++m)
+                {
+                    if (a[(size_t) m].getNumSamples() != b[(size_t) m].getNumSamples()) return false;
+                    for (int c = 0; c < 2; ++c)
+                        if (std::memcmp (a[(size_t) m].getReadPointer (c), b[(size_t) m].getReadPointer (c),
+                                         sizeof (float) * (size_t) a[(size_t) m].getNumSamples()) != 0) return false;
+                }
+                return true;
+            };
+
+            StubMaskNet ref (44100 * 4, -1), early (44100 * 4, -1);
+            std::array<AudioBuffer<float>, numModelSources> a, b;
+            String e1, e2;
+            separateMasked (ref, full, a, 2, nullptr, e1);
+            MaskedPrefix p;
+            runPrefix (early, full, p);
+            const int before = early.calls, pdone = p.done;
+            int reused = 0;
+            separateMasked (early, full, b, 2, nullptr, e2, &p, &reused);
+            check (reused > 0 && reused == pdone && identical (a, b) && early.calls == ref.calls,
+                   "skilt under opptak + resten etterpå = alt etterpå (bit for bit)",
+                   String (reused) + " av " + String (ref.calls) + " segmenter underveis, " + String (early.calls - before) + " etterpå");
+
+            // the recording changed under an early chunk (played again with other audio): everything is redone
+            MaskedPrefix p2;
+            StubMaskNet early2 (44100 * 4, -1);
+            runPrefix (early2, full, p2);
+            auto changed = full;
+            changed.setSample (0, 50000, changed.getSample (0, 50000) + 0.01f);
+            std::array<AudioBuffer<float>, numModelSources> c1, c2;
+            StubMaskNet ref2 (44100 * 4, -1);
+            separateMasked (ref2, changed, c1, 2, nullptr, e1);
+            int reused2 = -1;
+            separateMasked (early2, changed, c2, 2, nullptr, e2, &p2, &reused2);
+            check (reused2 == 0 && identical (c1, c2), "endret opptak: segmentene fra opptaket brukes ikke", String (reused2));
+        }
+
         // exact against PyTorch (tools/convert_roformer.py writes the reference)
         const auto refFile = File (DELTA_MODEL_DIR).getChildFile ("roformer_reference.npz");
         if (! refFile.existsAsFile())
@@ -763,6 +846,113 @@ namespace
                 peak = b.getMagnitude (0, 512);
             }
             check (layoutOk && s != nullptr && peak > 0.05f, "mono-spor: opptak og avspilling", String (peak));
+            proc.clearSession();
+            proc.waitForIdle (10000);
+            deleteTestSession (s);
+        }
+
+        // separating while Logic plays: most chunks are done before it stops
+        {
+            std::unique_ptr<AudioProcessor> base (createPluginFilter());
+            auto& proc = *dynamic_cast<DeltaProcessor*> (base.get());
+            auto net = std::make_shared<StubMaskNet> (44100 * 4, -1);
+            proc.setMaskNetworkForTesting (net);
+            MockPlayHead ph;
+            proc.setPlayHead (&ph);
+            proc.setRateAndBufferSizeDetails (48000.0, 512);
+            proc.prepareToPlay (48000.0, 512);
+            auto music = testMusic (48000.0, 30.0, 71);
+            MidiBuffer midi;
+            proc.startCapture();
+            ph.playing = true;
+            double during = 0.0;
+            for (int i = 0; i + 512 <= music.getNumSamples(); i += 512)
+            {
+                AudioBuffer<float> b (2, 512);
+                for (int c = 0; c < 2; ++c) b.copyFrom (c, 0, music, c, i, 512);
+                ph.pos = 96000 + i;
+                proc.processBlock (b, midi);
+                if (i % (512 * 40) == 0) Thread::sleep (8);   // ~2.5x real time
+            }
+            // the test plays faster than real time: give the separation time to catch up (a busy
+            // machine, e.g. during the build, may be slower than the feed)
+            for (int k = 0; k < 300 && proc.getPreSeparatedSeconds() < 23.0; ++k)
+                Thread::sleep (100);
+            Thread::sleep (300);
+            during = proc.getPreSeparatedSeconds();
+            const int callsBefore = net->calls;
+            ph.playing = false;
+            AudioBuffer<float> stop (2, 512);
+            proc.processBlock (stop, midi);
+            proc.stopCapture (true);
+            proc.waitForIdle (120000);
+            const int callsAfter = net->calls - callsBefore;
+            auto s = proc.getSession();
+            double e = 0.0;
+            if (s != nullptr)
+            {
+                // stems sum to the recording (1/6 masks), so nothing went missing or doubled
+                AudioBuffer<float> sum (2, 48000), stem (2, 48000);
+                sum.clear();
+                for (int st : { vocals, drums, bass, guitar, piano, other })
+                    if (s->readers[(size_t) st] != nullptr)
+                    {
+                        s->readers[(size_t) st]->read (&stem, 0, 48000, 10 * 48000, true, true);
+                        for (int c = 0; c < 2; ++c) sum.addFrom (c, 0, stem, c, 0, 48000);
+                    }
+                e = snrDb (music.getReadPointer (0) + 10 * 48000, sum.getReadPointer (0), 48000);
+            }
+            check (s != nullptr && during > 10.0 && callsAfter <= 4 && e > 40.0,
+                   "opptak: skilles mens Logic spiller, bare de siste segmentene etterpå",
+                   fmt (during, " s underveis, ") + String (callsAfter) + " segmenter etterpå, " + fmt (e)
+                   + (s == nullptr ? " – ingen økt: " + proc.getJobStatus().text + proc.getJobStatus().error : String()));
+            proc.clearSession();
+            proc.waitForIdle (10000);
+            deleteTestSession (s);
+        }
+
+        // offline bounce: the host sends a whole song as fast as it can; nothing may be lost
+        {
+            std::unique_ptr<AudioProcessor> base (createPluginFilter());
+            auto& proc = *dynamic_cast<DeltaProcessor*> (base.get());
+            proc.setMaskNetworkForTesting (std::make_shared<StubMaskNet> (44100 * 4, -1));
+            MockPlayHead ph;
+            proc.setPlayHead (&ph);
+            proc.setRateAndBufferSizeDetails (48000.0, 1024);
+            proc.prepareToPlay (48000.0, 1024);
+            proc.setNonRealtime (true);
+            auto music = testMusic (48000.0, 60.0, 81);   // 2.9 M samples: more than the capture ring holds
+            MidiBuffer midi;
+            proc.startCapture();
+            ph.playing = true;
+            const auto t0 = Time::getMillisecondCounterHiRes();
+            for (int i = 0; i + 1024 <= music.getNumSamples(); i += 1024)
+            {
+                AudioBuffer<float> b (2, 1024);
+                for (int c = 0; c < 2; ++c) b.copyFrom (c, 0, music, c, i, 1024);
+                ph.pos = i;
+                proc.processBlock (b, midi);
+            }
+            const double feed = (Time::getMillisecondCounterHiRes() - t0) / 1000.0;
+            ph.playing = false;
+            AudioBuffer<float> stop (2, 1024);
+            proc.processBlock (stop, midi);
+            proc.stopCapture (true);
+            proc.waitForIdle (120000);
+            auto s = proc.getSession();
+            double e = 0.0;
+            if (s != nullptr)
+            {
+                auto src = openReader (s->sourceFile());
+                AudioBuffer<float> a (2, (int) src->lengthInSamples);
+                src->read (&a, 0, a.getNumSamples(), 0, true, true);
+                a.applyGain (4.0f);
+                const int n = jmin (a.getNumSamples(), (music.getNumSamples() / 1024) * 1024);
+                e = a.getNumSamples() == (music.getNumSamples() / 1024) * 1024 ? snrDb (music.getReadPointer (0), a.getReadPointer (0), n) : 0.0;
+            }
+            check (s != nullptr && e > 100.0 && proc.getJobStatus().text.contains ("mistet") == false,
+                   "offline bounce: hele opptaket kommer med, ingen blokker mistet",
+                   fmt (feed, " s for 60 s, ") + fmt (e));
             proc.clearSession();
             proc.waitForIdle (10000);
             deleteTestSession (s);
@@ -1245,10 +1435,47 @@ namespace
                 if (! st.busy) break;
             }
         };
-        proc.loadFile (f);
-        poll();
-        proc.separate();
-        poll();
+        if (SystemStats::getEnvironmentVariable ("DELTA_CAPTURE", {}).isNotEmpty())
+        {
+            // as in Logic: the file is played through Delta in real time, then the transport stops
+            auto rd = openReader (f);
+            AudioBuffer<float> a (2, (int) rd->lengthInSamples);
+            rd->read (&a, 0, a.getNumSamples(), 0, true, true);
+            a.applyGain (4.0f);   // a Delta source file is stored at 1/4 (rawScale)
+            MockPlayHead ph;
+            proc.setPlayHead (&ph);
+            proc.setRateAndBufferSizeDetails (rd->sampleRate, 512);
+            proc.prepareToPlay (rd->sampleRate, 512);
+            MidiBuffer midi;
+            proc.startCapture();
+            ph.playing = true;
+            const auto start = Time::getMillisecondCounterHiRes();
+            for (int i = 0; i + 512 <= a.getNumSamples(); i += 512)
+            {
+                AudioBuffer<float> b (2, 512);
+                for (int c = 0; c < 2; ++c) b.copyFrom (c, 0, a, c, i, 512);
+                ph.pos = i;
+                proc.processBlock (b, midi);
+                const double due = start + 1000.0 * (i + 512) / rd->sampleRate;
+                while (Time::getMillisecondCounterHiRes() < due) Thread::sleep (1);
+            }
+            printf ("  avspilling %.1f s, skilt underveis %.1f s\n", (Time::getMillisecondCounterHiRes() - start) / 1000.0,
+                    proc.getPreSeparatedSeconds());
+            ph.playing = false;
+            AudioBuffer<float> stop (2, 512);
+            proc.processBlock (stop, midi);
+            const auto t1 = Time::getMillisecondCounterHiRes();
+            proc.stopCapture (true);
+            poll();
+            printf ("  fra stopp til ferdig: %.1f s\n", (Time::getMillisecondCounterHiRes() - t1) / 1000.0);
+        }
+        else
+        {
+            proc.loadFile (f);
+            poll();
+            proc.separate();
+            poll();
+        }
         printf ("  totalt %.1f s\n", (Time::getMillisecondCounterHiRes() - t0) / 1000.0);
         if (auto s = proc.getSession())
         {
@@ -1273,6 +1500,7 @@ int main (int argc, char** argv)
     if (argc > 3 && String (argv[1]) == "skjermbilde")
         return screenshot (File (String (CharPointer_UTF8 (argv[2]))), File (String (CharPointer_UTF8 (argv[3]))), argc > 4);
     if (argc > 1) filter = argv[1];
+    const IsolatedSessions isolated;   // the tests get their own session folder
     const auto t0 = Time::getMillisecondCounterHiRes();
     testStft();
     testResample();

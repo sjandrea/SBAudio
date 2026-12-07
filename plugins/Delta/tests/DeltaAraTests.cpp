@@ -12,6 +12,7 @@
 #include <juce_audio_formats/juce_audio_formats.h>
 #include <ARA_API/ARAInterface.h>
 #include <ARA_Library/Dispatch/ARAHostDispatch.h>
+#include "IsolatedSessions.h"
 
 using namespace juce;
 
@@ -178,6 +179,7 @@ namespace
 int main()
 {
     ScopedJuceInitialiser_GUI init;
+    const IsolatedSessions isolated;   // the plug-in (loaded in this process) uses a private session folder
     const File vst3 (DELTA_VST3_PATH);
     printf ("\n== ARA-vert: %s\n", vst3.getFullPathName().toRawUTF8());
 
@@ -274,7 +276,7 @@ int main()
     check (mutes.size() == 7, "mute-parametere synlige for verten", String ((int) mutes.size()) + " av 7");
 
     // sessions made by this test are removed at the end
-    const auto sessions = File::getSpecialLocation (File::userApplicationDataDirectory).getChildFile ("Application Support/SLOWHAND/Delta/Sessions");
+    const auto sessions = isolated.dir;
     StringArray existing;
     for (auto& d : sessions.findChildFiles (File::findDirectories, false)) existing.add (d.getFileName());
 

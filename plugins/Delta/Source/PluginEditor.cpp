@@ -856,7 +856,9 @@ void DeltaEditor::timerCallback()
         const double secs = proc.getCapturedSeconds();
         lastStatus.text = secs <= 0.0 ? u8 ("● Klar til opptak: trykk play i Logic og spill gjennom sporet. Delta skiller når du stopper.")
                         : secs < 2.0  ? u8 ("● Tar opp: ") + String (secs, 1) + u8 (" s – spill litt lenger (minst 2 s) før du stopper.")
-                                      : u8 ("● Tar opp: ") + String (secs, 1) + u8 (" s – stopp avspillingen i Logic for å skille.");
+                                      : u8 ("● Tar opp: ") + String (secs, 1) + u8 (" s – stopp avspillingen i Logic for å skille.")
+                                        + (proc.getPreSeparatedSeconds() > 0.0 ? u8 (" Skilt underveis: ") + String ((int) proc.getPreSeparatedSeconds()) + " s."
+                                                                               : String());
         lastStatus.error.clear();
     }
     if (changed || proc.isCapturing())

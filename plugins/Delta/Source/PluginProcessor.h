@@ -75,6 +75,7 @@ public:
     bool isAutoCapture() const noexcept { return autoCapture.load(); }
     bool isCapturing() const noexcept { return captureArmed.load(); }
     double getCapturedSeconds() const noexcept { return capturedSeconds.load(); }
+    double getPreSeparatedSeconds() const noexcept { return preSeparatedSeconds.load(); }   // already separated while recording
     bool hasPendingSource() const;
     juce::String getPendingSourceName() const;
 
@@ -164,6 +165,28 @@ private:
     };
     void drainCapture();
 
+    // separating while recording (RoFormer): every chunk that has been wholly recorded is
+    // separated at once, so only the last few are left when Logic stops
+    struct PreSeparation
+    {
+        std::shared_ptr<delta::MaskNetwork> net;
+        delta::MaskedPrefix prefix;
+        int overlaps = 2;
+        double rate = 44100.0;
+        juce::int64 capStart = -1;
+        std::vector<float> mixL, mixR;   // the recording at 44.1 kHz, as far as it is final
+    };
+    class PreSeparator : public juce::Thread
+    {
+    public:
+        explicit PreSeparator (DeltaProcessor& p) : juce::Thread ("Delta pre-separation"), owner (p) {}
+        void run() override;
+        DeltaProcessor& owner;
+        std::atomic<bool> discard { false };
+    };
+    void startPreSeparation();
+    std::unique_ptr<PreSeparation> takePreSeparation();   // stops the thread (after its current chunk)
+
     // ARA: watch the track's regions on the message thread and separate when they change
     struct AraWatcher : public juce::Timer
     {
@@ -180,7 +203,7 @@ private:
     void setError (const juce::String&);
     bool jobProgress (float lo, float hi, float p);
     std::shared_ptr<delta::StemNetwork> acquireNetwork (juce::String& error);
-    std::shared_ptr<delta::MaskNetwork> acquireMaskNetwork();
+    std::shared_ptr<delta::MaskNetwork> acquireMaskNetwork (bool showStatus = true);
 
     void runSeparation (std::shared_ptr<Source>, delta::RenderSettings);
     bool renderSession (delta::Session& session, int newVersion, const delta::RenderSettings&, float lo, float hi);
@@ -219,6 +242,10 @@ private:
     juce::int64 capStart = -1;
     double capRate = 44100.0;
     CaptureThread captureThread { *this };
+    PreSeparator preSeparator { *this };
+    juce::CriticalSection preLock;
+    std::unique_ptr<PreSeparation> pre;                // owned by preSeparator while it runs
+    std::atomic<double> preSeparatedSeconds { 0.0 };
     std::atomic<bool> transportStoppedWhileCapturing { false };
     std::atomic<double> lastBlockMs { 0.0 };   // when the host last called processBlock (capture watchdog)
     bool wasPlaying = false;

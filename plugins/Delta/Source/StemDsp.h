@@ -345,65 +345,101 @@ namespace delta
 
     //==========================================================================
     /** Offline band-limited resampling: Kaiser-windowed sinc (±32 zero crossings, beta 9),
-        cut-off just below the lower Nyquist, so downsampling does not alias. ~100 dB clean. */
-    inline juce::AudioBuffer<float> resample (const juce::AudioBuffer<float>& in, double inRate, double outRate)
+        cut-off just below the lower Nyquist, so downsampling does not alias. ~100 dB clean.
+        Output sample k only depends on input samples around k * ratio, so a recording that is
+        still growing can be resampled piece by piece (see 'safeOutputs'), bit for bit the same
+        as resampling the whole thing afterwards. */
+    class Resampler
     {
-        if (std::abs (inRate - outRate) < 0.01 || in.getNumSamples() == 0)
-            return in;
-
-        const double ratio = inRate / outRate;                 // input samples per output sample
-        const double cut = 0.97 * juce::jmin (1.0, 1.0 / ratio); // fraction of the input Nyquist
-        constexpr int zeros = 32;
-        const int H = (int) std::ceil (zeros / cut);           // half-width in input samples
-        constexpr int P = 1024;                                 // table resolution per input sample
-        const double beta = 9.0;
-
-        auto bessel0 = [] (double x)
+    public:
+        Resampler (double inRate, double outRate)
+            : ratio (inRate / outRate), cut (0.97 * juce::jmin (1.0, 1.0 / ratio)),
+              H ((int) std::ceil (zeros / cut))
         {
-            double sum = 1.0, term = 1.0;
-            for (int k = 1; k < 40; ++k) { term *= (x / (2.0 * k)) * (x / (2.0 * k)); sum += term; }
-            return sum;
-        };
-        const double i0b = bessel0 (beta);
-        std::vector<float> table ((size_t) (H * P + 2));
-        for (int i = 0; i <= H * P + 1; ++i)
-        {
-            const double u = (double) i / P;                     // distance in input samples
-            const double x = cut * u;
-            const double sinc = x == 0.0 ? 1.0 : std::sin (juce::MathConstants<double>::pi * x) / (juce::MathConstants<double>::pi * x);
-            const double r = u / H;
-            const double w = r < 1.0 ? bessel0 (beta * std::sqrt (1.0 - r * r)) / i0b : 0.0;
-            table[(size_t) i] = (float) (cut * sinc * w);
+            const double beta = 9.0;
+            auto bessel0 = [] (double x)
+            {
+                double sum = 1.0, term = 1.0;
+                for (int k = 1; k < 40; ++k) { term *= (x / (2.0 * k)) * (x / (2.0 * k)); sum += term; }
+                return sum;
+            };
+            const double i0b = bessel0 (beta);
+            table.resize ((size_t) (H * P + 2));
+            for (int i = 0; i <= H * P + 1; ++i)
+            {
+                const double u = (double) i / P;                     // distance in input samples
+                const double x = cut * u;
+                const double sinc = x == 0.0 ? 1.0 : std::sin (juce::MathConstants<double>::pi * x) / (juce::MathConstants<double>::pi * x);
+                const double r = u / H;
+                const double w = r < 1.0 ? bessel0 (beta * std::sqrt (1.0 - r * r)) / i0b : 0.0;
+                table[(size_t) i] = (float) (cut * sinc * w);
+            }
+            w.resize ((size_t) (2 * H + 2));
         }
-        auto kernel = [&] (double u)
+
+        static bool isIdentity (double inRate, double outRate) noexcept { return std::abs (inRate - outRate) < 0.01; }
+        juce::int64 outputLength (juce::int64 inLen) const { return (juce::int64) std::ceil ((double) inLen / ratio); }
+        /** Input samples [first, last] that output sample k reads. */
+        juce::int64 firstInput (juce::int64 k) const { return (juce::int64) std::floor ((double) k * ratio) - H + 1; }
+        juce::int64 lastInput (juce::int64 k) const  { return (juce::int64) std::floor ((double) k * ratio) + H; }
+        /** Outputs that are final once 'have' input samples exist (more input does not change them). */
+        juce::int64 safeOutputs (juce::int64 have) const
+        {
+            juce::int64 k = juce::jmax<juce::int64> (0, (juce::int64) ((double) (have - H) / ratio) - 2);
+            while (lastInput (k) <= have - 1) ++k;
+            while (k > 0 && lastInput (k - 1) > have - 1) --k;
+            return k;
+        }
+
+        /** Output samples [k0, k0 + n) of an input of inLen samples per channel; x[c] points at
+            input sample x0, and must hold every sample the outputs read (clamped to [0, inLen)). */
+        void process (const float* const* x, int numChannels, juce::int64 x0, juce::int64 inLen,
+                      juce::int64 k0, int n, float* const* out)
+        {
+            for (int i = 0; i < n; ++i)
+            {
+                const juce::int64 k = k0 + i;
+                const double t = (double) k * ratio;
+                const juce::int64 j0 = (juce::int64) std::floor (t) - H + 1, j1 = (juce::int64) std::floor (t) + H;
+                for (juce::int64 j = j0; j <= j1; ++j)
+                    w[(size_t) (j - j0)] = kernel (t - (double) j);
+                const juce::int64 a = juce::jmax<juce::int64> (0, j0), b = juce::jmin (inLen - 1, j1);
+                for (int c = 0; c < numChannels; ++c)
+                {
+                    double acc = 0.0;
+                    for (juce::int64 j = a; j <= b; ++j)
+                        acc += (double) x[c][j - x0] * w[(size_t) (j - j0)];
+                    out[c][i] = (float) acc;
+                }
+            }
+        }
+
+    private:
+        static constexpr int zeros = 32;
+        static constexpr int P = 1024;                          // table resolution per input sample
+        const double ratio, cut;                                // input samples per output sample; fraction of the input Nyquist
+        const int H;                                            // half-width in input samples
+        std::vector<float> table, w;
+
+        float kernel (double u) const
         {
             u = std::abs (u) * P;
             const int k = (int) u;
             if (k >= H * P) return 0.0f;
             const float f = (float) (u - k);
             return table[(size_t) k] + f * (table[(size_t) k + 1] - table[(size_t) k]);
-        };
-
-        const int inLen = in.getNumSamples();
-        const int outLen = (int) std::ceil ((double) inLen / ratio);
-        juce::AudioBuffer<float> out (in.getNumChannels(), outLen);
-        std::vector<float> w ((size_t) (2 * H + 2));
-        for (int k = 0; k < outLen; ++k)
-        {
-            const double t = k * ratio;
-            const int j0 = (int) std::floor (t) - H + 1, j1 = (int) std::floor (t) + H;
-            for (int j = j0; j <= j1; ++j)
-                w[(size_t) (j - j0)] = kernel (t - j);
-            for (int c = 0; c < in.getNumChannels(); ++c)
-            {
-                const float* x = in.getReadPointer (c);
-                double acc = 0.0;
-                const int a = juce::jmax (0, j0), b = juce::jmin (inLen - 1, j1);
-                for (int j = a; j <= b; ++j)
-                    acc += (double) x[j] * w[(size_t) (j - j0)];
-                out.setSample (c, k, (float) acc);
-            }
         }
+    };
+
+    inline juce::AudioBuffer<float> resample (const juce::AudioBuffer<float>& in, double inRate, double outRate)
+    {
+        if (Resampler::isIdentity (inRate, outRate) || in.getNumSamples() == 0)
+            return in;
+        Resampler rs (inRate, outRate);
+        const int inLen = in.getNumSamples();
+        const int outLen = (int) rs.outputLength (inLen);
+        juce::AudioBuffer<float> out (in.getNumChannels(), outLen);
+        rs.process (in.getArrayOfReadPointers(), in.getNumChannels(), 0, inLen, 0, outLen, out.getArrayOfWritePointers());
         return out;
     }
 
