@@ -32,6 +32,10 @@ namespace sbaudio
         juce::String getFactoryPresetName (int) const;
         void loadFactoryPreset (int);
 
+        /** Adds every parameter that is missing from a saved state tree with its default value, so loading
+            a preset or project saved before that parameter existed does not keep a leftover value. */
+        static void addMissingDefaults (juce::AudioProcessorValueTreeState&, juce::ValueTree& state);
+
         juce::File getUserPresetDirectory() const;
         juce::StringArray getUserPresetNames() const;
         bool saveUserPreset (const juce::String& name);

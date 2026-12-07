@@ -253,7 +253,7 @@ void PresetBar::SearchButton::paintButton (Graphics& g, bool over, bool down)
 {
     getLookAndFeel().drawButtonBackground (g, *this, findColour (TextButton::buttonColourId), over, down);
     const auto c = getLocalBounds().toFloat().getCentre();
-    const float rad = jmin (getWidth(), getHeight()) * 0.2f;
+    const float rad = (float) jmin (getWidth(), getHeight()) * 0.2f;
     g.setColour (findColour (TextButton::textColourOffId).withAlpha (over ? 1.0f : 0.8f));
     g.drawEllipse (c.x - rad - 1.5f, c.y - rad - 1.5f, rad * 2.0f, rad * 2.0f, 1.6f);
     const float d = rad * 0.7071f;

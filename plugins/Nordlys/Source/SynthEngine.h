@@ -11,6 +11,7 @@
 #include <vector>
 #include "Params.h"
 #include "Wavetables.h"
+#include "FxRack.h"
 
 /*  Nordlys synth engine.
 
@@ -21,7 +22,8 @@
     Mod    = 8 matrix slots: source × via × amount -> destination, for all layers or one layer.
     Orb    = global X/Y macro with optional automatic circling motion, usable as mod sources.
     Arp    = tempo-synced arpeggiator in front of the voices.
-    FX     = chorus -> ping-pong delay -> reverb (shared aura::Engine) -> master.
+    FX     = FX rack (4 insert slots, FxRack.h) -> chorus -> ping-pong delay -> reverb (shared aura::Engine) -> master.
+             The rack can also be placed after the reverb (fxAfter).
 
     Modulation runs at control rate (every 16 samples); oscillators, filters and envelopes
     run per sample. MIDI and arpeggiator events are sample accurate.
@@ -66,6 +68,8 @@ namespace nordlys
         int dlyTime = 7;
         float revMix = 0.25f, revDecay = 3.5f, revTone = 0.0f;
         int revType = 3;
+        std::array<FxSlotSettings, numFxSlots> fx {};
+        bool fxAfter = false;
     };
 
     struct HostTime { double bpm = 120.0; double ppq = 0.0; bool playing = false; bool hasPpq = false; };
@@ -468,6 +472,7 @@ namespace nordlys
             wet.setSize (2, capacity, false, true, true);
             delay.prepare (fs);
             reverb.prepare (fs);
+            rack.prepare (fs, capacity);
             chorus.prepare ({ fs, (juce::uint32) capacity, 2 });
             chorus.setCentreDelay (8.0f);
             chorus.setFeedback (0.15f);
@@ -487,6 +492,7 @@ namespace nordlys
             delay.reset();
             reverb.reset();
             chorus.reset();
+            rack.reset();
             ctrlCountdown = 0;
         }
 
@@ -1114,6 +1120,9 @@ namespace nordlys
                 float* l = L + start;
                 float* r = R + start;
 
+                if (! s->fxAfter)
+                    rack.process (l, r, len, s->fx, currentBpm);
+
                 if (s->choMix > 0.001f)
                 {
                     chorus.setRate (s->choRate);
@@ -1147,6 +1156,9 @@ namespace nordlys
                     reverbActive = mix > 0.001f;
                 }
 
+                if (s->fxAfter)
+                    rack.process (l, r, len, s->fx, currentBpm);
+
                 for (int i = 0; i < len; ++i)
                 {
                     masterGain += (target - masterGain) * smoothCoef;
@@ -1174,6 +1186,7 @@ namespace nordlys
         StereoDelay delay;
         aura::Engine reverb;
         juce::dsp::Chorus<float> chorus;
+        FxRack rack;
         juce::AudioBuffer<float> wet;
         std::vector<float> scratchR;
     };

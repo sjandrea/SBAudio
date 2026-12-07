@@ -43,7 +43,7 @@ public:
     nordlys::Engine engine;
 
 private:
-    static juce::AudioProcessorValueTreeState::ParameterLayout createLayout();
+    juce::AudioProcessorValueTreeState::ParameterLayout createLayout();
     void readSettings (nordlys::Settings&) const;
 
     struct LayerPtrs
@@ -53,9 +53,12 @@ private:
                            *aA, *aD, *aS, *aR, *fA, *fD, *fS, *fR, *l1rate, *l1shape, *l1fade, *l2rate, *l2shape, *l2fade;
     };
     struct SlotPtrs { std::atomic<float> *src, *via, *dst, *layer, *amt; };
+    struct FxPtrs { std::atomic<float> *type = nullptr, *on = nullptr, *mix = nullptr, *p[4] {}; };
 
     std::array<LayerPtrs, nordlys::numLayers> layerPtrs {};
     std::array<SlotPtrs, nordlys::numSlots> slotPtrs {};
+    std::array<FxPtrs, nordlys::numFxSlots> fxPtrs {};   // also read by the FX parameters' value text
+    std::atomic<float>* pFxAfter = nullptr;
     std::atomic<float> *pMaster, *pPolyMode, *pGlide, *pBend, *pVelSens, *pOrbX, *pOrbY, *pOrbRate, *pOrbDepth,
                        *pArpOn, *pArpMode, *pArpRate, *pArpOct, *pArpGate, *pChoMix, *pChoRate, *pChoDepth,
                        *pDlyMix, *pDlyTime, *pDlyFb, *pDlyTone, *pRevMix, *pRevType, *pRevDecay, *pRevTone;

@@ -58,6 +58,157 @@ namespace
 namespace nordlysui
 {
     //==========================================================================
+    FxRow::FxRow (NordlysProcessor& p, int s) : proc (p), slot (s)
+    {
+        power.setButtonText (String (s + 1));
+        power.setClickingTogglesState (true);
+        power.setColour (TextButton::buttonOnColourId, auroraTeal);
+        power.setColour (TextButton::textColourOnId, col::bg);
+        power.setTooltip (String (CharPointer_UTF8 ("Slå effekten av/på (bypass).")));
+        addAndMakeVisible (power);
+        powerAtt = std::make_unique<AudioProcessorValueTreeState::ButtonAttachment> (proc.apvts, fxId (slot, fxp::on), power);
+
+        typeBtn.setTooltip (String (CharPointer_UTF8 ("Velg effekt. Knappene får standardverdier for effekten du velger.")));
+        typeBtn.onClick = [this] { chooseType(); };
+        addAndMakeVisible (typeBtn);
+
+        upBtn.setButtonText (String (CharPointer_UTF8 ("▲")));
+        downBtn.setButtonText (String (CharPointer_UTF8 ("▼")));
+        upBtn.setTooltip ("Flytt effekten opp (tidligere i kjeden)");
+        downBtn.setTooltip ("Flytt effekten ned (senere i kjeden)");
+        upBtn.onClick = [this] { if (onMove) onMove (slot, slot - 1); };
+        downBtn.onClick = [this] { if (onMove) onMove (slot, slot + 1); };
+        upBtn.setEnabled (slot > 0);
+        downBtn.setEnabled (slot < numFxSlots - 1);
+        addAndMakeVisible (upBtn);
+        addAndMakeVisible (downBtn);
+
+        desc.setFont (uiFont (10.5f));
+        desc.setColour (Label::textColourId, col::textDim);
+        desc.setJustificationType (Justification::topLeft);
+        desc.setMinimumHorizontalScale (1.0f);
+        addAndMakeVisible (desc);
+
+        for (int k = 0; k < 5; ++k)
+        {
+            knobs[(size_t) k] = std::make_unique<sbaudio::Knob> (k == 4 ? "MIX" : "");
+            auto& kn = *knobs[(size_t) k];
+            kn.slider.setColour (Slider::rotarySliderFillColourId, auroraTeal);
+            kn.slider.setTextBoxIsEditable (false);   // the text depends on the effect type
+            addAndMakeVisible (kn);
+            const String id = k == 4 ? fxId (slot, fxp::mix) : fxId (slot, fxp::p[k]);
+            sliderAtts.push_back (std::make_unique<AudioProcessorValueTreeState::SliderAttachment> (proc.apvts, id, kn.slider));
+        }
+        knobs[4]->slider.setTooltip (String (CharPointer_UTF8 ("Blanding av ren og effektbehandlet lyd. Dobbeltklikk = effektens standard.")));
+        refresh (true);
+    }
+
+    FxRow::~FxRow()
+    {
+        sliderAtts.clear();
+        powerAtt.reset();
+    }
+
+    void FxRow::setParam (const String& id, float plain)
+    {
+        if (auto* prm = proc.apvts.getParameter (id))
+        {
+            prm->beginChangeGesture();
+            prm->setValueNotifyingHost (prm->convertTo0to1 (plain));
+            prm->endChangeGesture();
+        }
+    }
+
+    void FxRow::chooseType()
+    {
+        const int cur = (int) proc.apvts.getRawParameterValue (fxId (slot, fxp::type))->load();
+        PopupMenu m;
+        m.addItem (1, "Ingen effekt", true, cur == fxOff);
+        m.addSeparator();
+        auto add = [&] (std::initializer_list<int> types)
+        {
+            for (int t : types) m.addItem (t + 1, fxTypeNames[t], true, cur == t);
+            m.addSeparator();
+        };
+        add ({ fxDrive, fxCrush });
+        add ({ fxFilter, fxEq, fxComp });
+        add ({ fxPhaser, fxFlanger, fxChorus, fxTremolo, fxWidth });
+        add ({ fxEcho, fxReverb });
+
+        SafePointer<FxRow> safe (this);
+        m.showMenuAsync (PopupMenu::Options().withTargetComponent (typeBtn), [safe] (int r)
+        {
+            if (safe == nullptr || r <= 0) return;
+            auto& self = *safe;
+            const int t = r - 1;
+            const auto& info = fxInfo (t);
+            // a new effect starts from its own sensible settings
+            for (int k = 0; k < 4; ++k) self.setParam (fxId (self.slot, fxp::p[k]), info.def[k]);
+            self.setParam (fxId (self.slot, fxp::mix), info.mix);
+            self.setParam (fxId (self.slot, fxp::on), 1.0f);
+            self.setParam (fxId (self.slot, fxp::type), (float) t);
+            self.refresh (true);
+        });
+    }
+
+    void FxRow::refresh (bool force)
+    {
+        const int t = jlimit (0, numFxTypes - 1, (int) proc.apvts.getRawParameterValue (fxId (slot, fxp::type))->load());
+        if (t != shownType || force)
+        {
+            shownType = t;
+            const auto& info = fxInfo (t);
+            typeBtn.setButtonText ((t == fxOff ? String (CharPointer_UTF8 ("Velg effekt …")) : fxTypeNames[t]) + String (CharPointer_UTF8 ("  ▾")));
+            desc.setText (String (CharPointer_UTF8 (info.desc)), dontSendNotification);
+            for (int k = 0; k < 4; ++k)
+            {
+                auto& kn = *knobs[(size_t) k];
+                const String cap (CharPointer_UTF8 (info.label[k]));
+                kn.label.setText (cap, dontSendNotification);
+                kn.setVisible (t != fxOff && cap.isNotEmpty());
+                kn.slider.setDoubleClickReturnValue (true, info.def[k]);
+                kn.slider.updateText();
+            }
+            knobs[4]->setVisible (t != fxOff);
+            knobs[4]->slider.setDoubleClickReturnValue (true, info.mix);
+            repaint();
+        }
+        const bool on = proc.apvts.getRawParameterValue (fxId (slot, fxp::on))->load() > 0.5f;
+        const float a = on ? 1.0f : 0.45f;
+        for (auto& k : knobs)
+            if (std::abs (k->getAlpha() - a) > 0.01f) k->setAlpha (a);
+    }
+
+    void FxRow::paint (Graphics& g)
+    {
+        drawSection (g, getLocalBounds().toFloat(), {});
+    }
+
+    void FxRow::resized()
+    {
+        auto b = getLocalBounds().reduced (12, 10);
+        auto left = b.removeFromLeft (270);
+        auto top = left.removeFromTop (28);
+        power.setBounds (top.removeFromLeft (34));
+        top.removeFromLeft (8);
+        downBtn.setBounds (top.removeFromRight (26));
+        top.removeFromRight (4);
+        upBtn.setBounds (top.removeFromRight (26));
+        top.removeFromRight (8);
+        typeBtn.setBounds (top);
+        left.removeFromTop (6);
+        desc.setBounds (left);
+
+        b.removeFromLeft (16);
+        const int w = 104;
+        for (int k = 0; k < 5; ++k)
+        {
+            if (k == 4) b.removeFromLeft (b.getWidth() - w);   // mix at the right edge
+            knobs[(size_t) k]->setBounds (b.removeFromLeft (w).withTrimmedRight (8));
+        }
+    }
+
+    //==========================================================================
     OrbPad::OrbPad (RangedAudioParameter& x, RangedAudioParameter& y)
         : ax (x, [this] (float v) { px = v * 0.01f; repaint(); }, nullptr),
           ay (y, [this] (float v) { py = v * 0.01f; repaint(); }, nullptr)
@@ -360,8 +511,8 @@ NordlysEditor::NordlysEditor (NordlysProcessor& p)
     }
 
     // ---- tabs ----
-    const char* tabNames[] = { "LAG A", "LAG B", "LAG C", "LAG D", "MODULASJON", "ARP · FX" };
-    for (int i = 0; i < 6; ++i)
+    const char* tabNames[] = { "LAG A", "LAG B", "LAG C", "LAG D", "MODULASJON", "ARP · FX", "EFFEKTER" };
+    for (int i = 0; i < 7; ++i)
     {
         auto* t = tabs.add (new TextButton (String (CharPointer_UTF8 (tabNames[i]))));
         t->setClickingTogglesState (false);
@@ -373,6 +524,7 @@ NordlysEditor::NordlysEditor (NordlysProcessor& p)
     content.addChildComponent (layerPage);
     content.addChildComponent (modPage);
     content.addChildComponent (fxPage);
+    content.addChildComponent (rackPage);
 
     // ---- layer page ----
     layerPage.addAndMakeVisible (wave);
@@ -514,6 +666,29 @@ NordlysEditor::NordlysEditor (NordlysProcessor& p)
         drawSubTitle (g, 14.0f, (float) secPlay.getY() + 30.0f, "STEMMER");
     };
 
+    // ---- fx rack page ----
+    for (int f = 0; f < numFxSlots; ++f)
+    {
+        auto* row = fxRows.add (new nordlysui::FxRow (proc, f));
+        row->onMove = [this] (int from, int to) { moveFxSlot (from, to); };
+        rackPage.addAndMakeVisible (row);
+    }
+    rackPos.addItemList (proc.apvts.getParameter (ParamIDs::fxAfter)->getAllValueStrings(), 1);
+    rackPage.addAndMakeVisible (rackPos);
+    comboAtts.push_back (std::make_unique<ComboAtt> (proc.apvts, ParamIDs::fxAfter, rackPos));
+    rackPos.setTooltip (String (CharPointer_UTF8 ("Hvor racket ligger i forhold til chorus, delay og reverb på ARP · FX-siden. "
+                                                  "«Etter» lar f.eks. drive eller bitcrusher behandle romklangen også.")));
+    rackPage.painter = [] (Graphics& g)
+    {
+        g.setColour (col::textDim);
+        g.setFont (uiFont (10.0f, true));
+        g.drawText ("EFFEKTRACK", Rectangle<float> (4.0f, 0.0f, 120.0f, 30.0f), Justification::centredLeft);
+        g.drawText ("PLASSERING", Rectangle<float> (500.0f, 0.0f, 90.0f, 30.0f), Justification::centredRight);
+        g.setFont (uiFont (10.5f));
+        g.drawText (String (CharPointer_UTF8 ("Lyden går gjennom plass 1 → 4. Flytt med ▲ ▼.")),
+                    Rectangle<float> (110.0f, 0.0f, 380.0f, 30.0f), Justification::centredLeft);
+    };
+
     // ---- keyboard ----
     keyboard.setAvailableRange (24, 108);
     keyboard.setWantsKeyboardFocus (false);
@@ -530,7 +705,7 @@ NordlysEditor::NordlysEditor (NordlysProcessor& p)
     getConstrainer()->setFixedAspectRatio ((double) designW / (double) designH);
     setSize (designW, designH);
 
-    showPage (jlimit (0, 5, (int) proc.apvts.state.getProperty (uiPageId, 0)));
+    showPage (jlimit (0, 6, (int) proc.apvts.state.getProperty (uiPageId, 0)));
     timerCallback();   // fill displays right away instead of on the first tick
     startTimerHz (30);
 }
@@ -628,6 +803,29 @@ void NordlysEditor::updateLayerLabels()
     enable (waveBank, osc == oscWavetable || osc == oscGranular);
 }
 
+void NordlysEditor::moveFxSlot (int from, int to)
+{
+    if (! isPositiveAndBelow (from, numFxSlots) || ! isPositiveAndBelow (to, numFxSlots))
+        return;
+    // swap every parameter of the two slots (as one undoable gesture per parameter)
+    StringArray names { fxp::type, fxp::on, fxp::mix };
+    for (auto* n : fxp::p) names.add (n);
+    for (const auto& n : names)
+    {
+        auto* a = proc.apvts.getParameter (fxId (from, n.toRawUTF8()));
+        auto* b = proc.apvts.getParameter (fxId (to, n.toRawUTF8()));
+        const float va = a->getValue(), vb = b->getValue();
+        for (auto [prm, v] : { std::pair { a, vb }, std::pair { b, va } })
+        {
+            prm->beginChangeGesture();
+            prm->setValueNotifyingHost (v);
+            prm->endChangeGesture();
+        }
+    }
+    for (auto* r : fxRows)
+        r->refresh (true);
+}
+
 void NordlysEditor::showPage (int p)
 {
     page = p;
@@ -637,6 +835,7 @@ void NordlysEditor::showPage (int p)
     layerPage.setVisible (p < numLayers);
     modPage.setVisible (p == numLayers);
     fxPage.setVisible (p == numLayers + 1);
+    rackPage.setVisible (p == numLayers + 2);
     if (p < numLayers)
         attachLayer (p);
     repaint();
@@ -675,13 +874,17 @@ void NordlysEditor::layoutContent()
     master.setBounds (112, 576, 100, 74);
 
     // tabs + pages
-    const int tx = 324, tw = (864 - 5 * 6) / 6;
+    const int tx = 324, tw = (864 - 6 * 6) / 7;
     for (int i = 0; i < tabs.size(); ++i)
         tabs[i]->setBounds (tx + i * (tw + 6), 56, tw, 28);
     const Rectangle<int> pageArea (324, 92, 864, 558);
     layerPage.setBounds (pageArea);
     modPage.setBounds (pageArea);
     fxPage.setBounds (pageArea);
+    rackPage.setBounds (pageArea);
+    rackPos.setBounds (600, 2, 260, 26);
+    for (int f = 0; f < fxRows.size(); ++f)
+        fxRows[f]->setBounds (0, 36 + f * 131, 864, 125);
 
     // ---- layer page ----
     wave.setBounds (10, 10, 222, 120);
@@ -846,6 +1049,11 @@ void NordlysEditor::timerCallback()
         st.spray = raw (lp::gspray) * 0.01f;
         st.on = raw (lp::on) > 0.5f;
         wave.setState (st);
+    }
+    else if (page == numLayers + 2)
+    {
+        for (auto* r : fxRows)
+            r->refresh();
     }
     else if (page == numLayers)
     {

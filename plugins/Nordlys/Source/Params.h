@@ -51,6 +51,7 @@ namespace nordlys
 
     inline juce::String layerId (int layer, const char* name) { return "l" + juce::String (layer + 1) + "_" + name; }
     inline juce::String slotId  (int slot,  const char* name) { return "m" + juce::String (slot + 1) + "_" + name; }
+    inline juce::String fxId (int slot, const char* name) { return "fx" + juce::String (slot + 1) + "_" + name; }
     inline juce::String layerLetter (int layer) { return juce::String::charToString ((juce::juce_wchar) ('A' + layer)); }
 
     // Per-layer parameter names (prefixed with l1_ … l4_)
@@ -96,6 +97,15 @@ namespace nordlys
         inline constexpr const char* l2fade  = "lfo2fade";
     }
 
+    // FX rack slot parameter names (prefixed with fx1_ … fx4_), see FxRack.h
+    namespace fxp
+    {
+        inline constexpr const char* type = "type";
+        inline constexpr const char* on   = "on";
+        inline constexpr const char* mix  = "mix";
+        inline constexpr const char* p[4] { "p1", "p2", "p3", "p4" };
+    }
+
     // Modulation matrix slot parameter names (prefixed with m1_ … m8_)
     namespace mp
     {
@@ -135,4 +145,5 @@ namespace ParamIDs
     inline constexpr const char* revType  = "revtype";
     inline constexpr const char* revDecay = "revdecay";
     inline constexpr const char* revTone  = "revtone";
+    inline constexpr const char* fxAfter  = "fxafter";   // FX rack after chorus/delay/reverb
 }

@@ -93,6 +93,20 @@ bool PresetManager::saveUserPreset (const String& rawName)
     return xml != nullptr && xml->writeTo (dir.getChildFile (name + extension));
 }
 
+void PresetManager::addMissingDefaults (AudioProcessorValueTreeState& state, ValueTree& tree)
+{
+    for (auto* base : state.processor.getParameters())
+    {
+        auto* p = dynamic_cast<RangedAudioParameter*> (base);
+        if (p == nullptr || tree.getChildWithProperty ("id", p->getParameterID()).isValid())
+            continue;
+        ValueTree child ("PARAM");
+        child.setProperty ("id", p->getParameterID(), nullptr);
+        child.setProperty ("value", p->convertFrom0to1 (p->getDefaultValue()), nullptr);
+        tree.appendChild (child, nullptr);
+    }
+}
+
 bool PresetManager::loadUserPreset (const String& name)
 {
     auto xml = XmlDocument::parse (getUserPresetDirectory().getChildFile (name + extension));
@@ -106,6 +120,7 @@ bool PresetManager::loadUserPreset (const String& name)
         if (current.hasProperty (id))
             tree.setProperty (id, current[id], nullptr);
 
+    addMissingDefaults (apvts, tree);
     apvts.replaceState (tree);
     setCurrent (name, false);
     return true;

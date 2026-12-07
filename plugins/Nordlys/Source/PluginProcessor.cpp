@@ -16,8 +16,8 @@ namespace
     String panText (float v, int)   { const int i = roundToInt (v); return i == 0 ? String ("C") : (i < 0 ? "L" + String (-i) : "R" + String (i)); }
     String msText (float v, int)    { return v < 10.0f ? String (v, 1) + " ms" : v < 1000.0f ? String (roundToInt (v)) + " ms"
                                                                                            : String (v / 1000.0f, 2) + " s"; }
-    String hzText (float v, int)    { return v < 1000.0f ? String (v, v < 10.0f ? 2 : (v < 100.0f ? 1 : 0)) + " Hz"
-                                                         : String (v / 1000.0f, 2) + " kHz"; }
+    String hzText (float v, int)    { return v < 100.0f ? String (v, v < 10.0f ? 2 : 1) + " Hz"
+                                         : v < 1000.0f ? String (roundToInt (v)) + " Hz" : String (v / 1000.0f, 2) + " kHz"; }
     String secText (float v, int)   { return String (v, 1) + " s"; }
     String voicesText (float v, int){ return String (roundToInt (v)); }
     String grainText (float v, int) { return String (v, 1) + "x"; }
@@ -136,6 +136,30 @@ AudioProcessorValueTreeState::ParameterLayout NordlysProcessor::createLayout()
         flt (id (lp::l2fade), pre + "LFO 2 Fade", skewed (0.0f, 5000.0f, 1.0f, 600.0f), 0.0f, msText, "ms");
     }
 
+    // ---- FX rack ----
+    // The four knobs of a slot mean different things for each effect type; the value text asks the
+    // slot's current type (fxPtrs is filled in after the parameters exist, so check for null).
+    choice (ParamIDs::fxAfter, "FX Rack Position",
+            StringArray { String (CharPointer_UTF8 ("Før chorus/delay/reverb")), "Etter chorus/delay/reverb" }, 0);
+    for (int f = 0; f < numFxSlots; ++f)
+    {
+        const String pre = "FX " + String (f + 1) + " ";
+        choice (fxId (f, fxp::type), pre + "Type", fxTypeNames, fxOff);
+        boolean (fxId (f, fxp::on), pre + "On", true);
+        flt (fxId (f, fxp::mix), pre + "Mix", NormalisableRange<float> (0.0f, 100.0f, 0.1f), 100.0f, pctText, "%");
+        for (int k = 0; k < 4; ++k)
+        {
+            auto text = [this, f, k] (float v, int) -> String
+            {
+                const auto* t = fxPtrs[(size_t) f].type;
+                return fxText (t != nullptr ? (int) t->load() : fxOff, k, v * 0.01f);
+            };
+            ps.push_back (std::make_unique<P> (ParameterID { fxId (f, fxp::p[k]), 1 }, pre + "Param " + String (k + 1),
+                                               NormalisableRange<float> (0.0f, 100.0f, 0.1f), 50.0f,
+                                               A().withStringFromValueFunction (text)));
+        }
+    }
+
     // ---- Modulation matrix ----
     for (int m = 0; m < numSlots; ++m)
     {
@@ -192,6 +216,14 @@ NordlysProcessor::NordlysProcessor()
     pDlyMix = raw (ParamIDs::dlyMix); pDlyTime = raw (ParamIDs::dlyTime); pDlyFb = raw (ParamIDs::dlyFb); pDlyTone = raw (ParamIDs::dlyTone);
     pRevMix = raw (ParamIDs::revMix); pRevType = raw (ParamIDs::revType); pRevDecay = raw (ParamIDs::revDecay); pRevTone = raw (ParamIDs::revTone);
 
+    for (int f = 0; f < numFxSlots; ++f)
+    {
+        auto& p = fxPtrs[(size_t) f];
+        p.type = raw (fxId (f, fxp::type)); p.on = raw (fxId (f, fxp::on)); p.mix = raw (fxId (f, fxp::mix));
+        for (int k = 0; k < 4; ++k) p.p[k] = raw (fxId (f, fxp::p[k]));
+    }
+    pFxAfter = raw (ParamIDs::fxAfter);
+
     WaveBank::get(); // build the wavetables now rather than on the audio thread
 
     presets = std::make_unique<sbaudio::PresetManager> (apvts, "Nordlys", ".nordlyspreset", nordlys::factoryPresets(),
@@ -216,7 +248,14 @@ void NordlysProcessor::prepareToPlay (double sampleRate, int samplesPerBlock)
 
 double NordlysProcessor::getTailLengthSeconds() const
 {
-    return (double) pRevDecay->load() * 1.2 + 2.0;
+    double tail = (double) pRevDecay->load() * 1.2 + 2.0;
+    for (const auto& p : fxPtrs)   // an echo or reverb in the rack rings on too
+    {
+        const int t = (int) p.type->load();
+        if (t == fxReverb) tail += (double) fxmap::revDecay (p.p[1]->load() * 0.01f) * 1.2;
+        if (t == fxEcho)   tail += 6.0;
+    }
+    return tail;
 }
 
 void NordlysProcessor::readSettings (Settings& s) const
@@ -287,6 +326,16 @@ void NordlysProcessor::readSettings (Settings& s) const
     s.revType = jlimit (0, reverbTypeNames.size() - 1, (int) pRevType->load());
     s.revDecay = pRevDecay->load();
     s.revTone = pRevTone->load() * 0.01f;
+    for (int f = 0; f < numFxSlots; ++f)
+    {
+        const auto& p = fxPtrs[(size_t) f];
+        auto& F = s.fx[(size_t) f];
+        F.type = jlimit (0, numFxTypes - 1, (int) p.type->load());
+        F.on = p.on->load() > 0.5f;
+        F.mix = p.mix->load() * 0.01f;
+        for (int k = 0; k < 4; ++k) F.p[k] = p.p[k]->load() * 0.01f;
+    }
+    s.fxAfter = pFxAfter->load() > 0.5f;
 }
 
 void NordlysProcessor::processBlock (AudioBuffer<float>& buffer, MidiBuffer& midi)
@@ -329,7 +378,12 @@ void NordlysProcessor::setStateInformation (const void* data, int sizeInBytes)
 {
     if (auto xml = getXmlFromBinary (data, sizeInBytes))
         if (xml->hasTagName (apvts.state.getType()))
-            apvts.replaceState (ValueTree::fromXml (*xml));
+        {
+            auto tree = ValueTree::fromXml (*xml);
+            // Projects saved before a parameter existed (e.g. the FX rack) get its default, not a leftover value.
+            sbaudio::PresetManager::addMissingDefaults (apvts, tree);
+            apvts.replaceState (tree);
+        }
 }
 
 AudioProcessorEditor* NordlysProcessor::createEditor() { return new NordlysEditor (*this); }

@@ -10,7 +10,7 @@ Alle lyder lages i sanntid – det følger ikke med noe sample-bibliotek, så pl
 ## Oppbygging
 
 ```
- Tone inn ─▶ Arpeggiator ─▶ 16 stemmer × 4 lag (A–D) ─▶ Chorus ─▶ Delay ─▶ Reverb ─▶ Master
+ Tone inn ─▶ Arpeggiator ─▶ 16 stemmer × 4 lag (A–D) ─▶ Effektrack (4 plasser) ─▶ Chorus ─▶ Delay ─▶ Reverb ─▶ Master
                                 │
             Lag: Oscillator ─▶ Drive ─▶ Filter ─▶ Amp-envelope ─▶ Nivå / Pan
                  (+ filter-envelope og to LFO-er per lag)
@@ -59,6 +59,32 @@ Hva Orb gjør bestemmes i modulasjonsmatrisen – fabrikk-presetene har allerede
 | **Reverb** | Samme reverb-motor som Aura: Ambience, Room, Chamber, Hall, Plate, Vintage. Mix, decay og tone. |
 | **Spillemåte** | **Poly** (16 stemmer), **Mono** eller **Legato**, glide (portamento), pitch bend-område og velocity-følsomhet. |
 
+### Effekter
+
+Fanen **EFFEKTER** er en effektrack med fire plasser som lyden går gjennom i rekkefølge (1 → 4). Velg effekt i menyen på
+hver plass – knappene får da sensible standardverdier for den effekten. Knappen med nummeret slår plassen av/på (bypass),
+og **▲ ▼** flytter effekten i kjeden. Hver plass har fire knapper som skifter betydning etter effekten, og **MIX**
+(blanding av ren og behandlet lyd).
+
+| Effekt | Knapper | Bruk |
+|---|---|---|
+| **Drive** | Drive, Tone, Karakter, Ut | Metning fra varm rør-aktig til hard og skjev (2× oversampling). |
+| **Bitcrusher** | Bits, Rate, Glatting, Ut | Lo-fi: færre bits og lavere samplingsfrekvens. |
+| **Filter** | Cutoff, Resonans, LFO-fart, LFO-dybde | Low pass 24 dB med egen LFO – filtersveip på hele lyden. |
+| **Phaser** | Fart, Dybde, Feedback, Frekvens | Svevende, vandrende hakk. |
+| **Flanger** | Fart, Dybde, Feedback (±), Forsinkelse | Jetfly-sveip; negativ feedback gir hulere klang. |
+| **Chorus** | Fart, Dybde, Forsinkelse, Feedback | Bredde og bevegelse. |
+| **Tremolo** | Fart, Dybde, Form, Stereo | Volumbølge – fra myk sinus til hard hakking; Stereo gjør det til auto-pan. |
+| **Echo** | Tid (synket til tempo), Feedback, Tone, Wobble | Tape-ekko: hvert ekko blir mørkere, og høy feedback metter i stedet for å løpe løpsk. |
+| **Reverb** | Type, Decay, Tone, Predelay | Samme motor som Aura (Ambience, Room, Chamber, Hall, Plate, Vintage). |
+| **Compressor** | Terskel, Ratio, Angrep, Gain | Jevner ut og gir trøkk. Lav mix = parallellkompresjon. |
+| **EQ** | Bass, Mellom, Frekvens, Diskant | Bass-shelf 120 Hz, mellomtone 150 Hz–6 kHz, diskant-shelf 6 kHz (±15 dB). |
+| **Stereo Width** | Bredde, Mono bass | 0–200 % stereobredde; Mono bass holder bassen i midten. |
+
+**Plassering** (øverst til høyre på fanen) bestemmer om racket ligger *før* (standard) eller *etter* chorus, delay og
+reverb på ARP · FX-siden. «Etter» lar f.eks. drive eller bitcrusher behandle romklangen også.
+Alle knappene kan automatiseres i Logic (*FX 1 Param 1* osv. – verdien vises i riktig enhet for effekten som er valgt).
+
 Dobbeltklikk på en knapp setter den tilbake til standardverdien; dobbeltklikk på en verdi for å skrive inn et tall.
 Vinduet kan skaleres fra hjørnet nede til høyre. Klaviaturet nederst kan spilles med musa.
 
@@ -68,20 +94,20 @@ Velg i menyen øverst (eller bla med `<` `>`). Menyen er delt i undermenyer ette
 **Søk:** trykk forstørrelsesglasset (eller *Søk …* i menyen) og skriv deler av navnet eller kategorien, f.eks.
 «piano» eller «pad varm». Piltastene flytter, klikk prøver en preset uten å lukke søket, og dobbeltklikk eller Enter
 velger og lukker.
-Fabrikk-presetene vises også i Logics egen preset-meny. Totalt 94 presets:
+Fabrikk-presetene vises også i Logics egen preset-meny. Totalt 99 presets:
 
 | Kategori | Presets |
 |---|---|
-| **Pad** (16) | Nordlys · Varm analog · Glassmorgen · Kor i katedral · Dyp drone · Vinterlys · Polarnatt · Sølvstrenger · Myk 80-talls · Pulserende · Fjellvann · Bølgende hav · Glødende kor · Lys og luft · Tidevann · Varm ballade |
+| **Pad** (17) | Nordlys · Varm analog · Glassmorgen · Kor i katedral · Dyp drone · Vinterlys · Polarnatt · Sølvstrenger · Myk 80-talls · Pulserende · Fjellvann · Bølgende hav · Glødende kor · Lys og luft · Tidevann · Varm ballade · Phaser-sveip |
 | **Tekstur** (11) | Granulær vind · Skimrende stjerner · Digitalt hav · Isflak · Regn på taket · Maskinrom · Hvisken · Krystallgrotte · Fjern radio · Stjernestøv · Puls i mørket |
 | **Atmosfære** (7) | Fjern tone · Nordlysdans · Dyp skog · Kosmisk drone · Sakral · Uro · Morgendis |
-| **Keys** (12) | Elektrisk piano · Glassklokker · Orgel · Vintage EP · Myk klokke-EP · Celesta · Vibrafon · Kirkeorgel · Rock-orgel · 80-talls FM-piano · Rhodes-stil · Pianopad |
+| **Keys** (13) | Elektrisk piano · Glassklokker · Orgel · Vintage EP · Myk klokke-EP · Celesta · Vibrafon · Kirkeorgel · Rock-orgel · 80-talls FM-piano · Rhodes-stil · Pianopad · Lo-fi EP |
 | **Strings** (4) | Ensemble · Langsomme · Pizzicato · Høye fioliner |
 | **Brass** (3) | Synth-brass · Myke horn · Stab |
-| **Synth** (3) | Supersaw · Akkord-stab · Retro-poly |
+| **Synth** (4) | Supersaw · Akkord-stab · Retro-poly · Filter-puls |
 | **Pluck** (6) | Harpe i tåke · Glass-pluck · Kalimba · Marimba · Analog pluck · Digital klokke |
-| **Bass** (9) | Sub og knurr · Wobble · Fet analog · Sub sinus · FM-bass · Pluck-bass · Reese · Acid · Mørk drone-bass |
-| **Lead** (9) | Nordlys-lead · Synkron kvadrat · Myk sinus · Skrikende sag · Fløyteaktig · Glide-lead · Chiptune · Kor-lead · Sekkepipe |
+| **Bass** (10) | Sub og knurr · Wobble · Fet analog · Sub sinus · FM-bass · Pluck-bass · Reese · Acid · Mørk drone-bass · Komprimert drive |
+| **Lead** (10) | Nordlys-lead · Synkron kvadrat · Myk sinus · Skrikende sag · Fløyteaktig · Glide-lead · Chiptune · Kor-lead · Sekkepipe · Fuzz-ekko |
 | **Arp** (9) | Krystallpuls · Analog sekvens · Glassregn · Akkordpuls · Trioler i tåke · Rask sekvens · Klokkespill · Mørk bass-sekvens · Drømmende |
 | **FX** (4) | Oppsveip · Romvind · Laser · Sirene |
 
@@ -93,6 +119,8 @@ Modhjulet gir stereo-tremolo som på et suitcase-piano, og Orb X gir mer bark.
 
 **Lead – Sekkepipe** har to bordun-lag (A3 og A2) som ligger fast på A uansett hvilken tone du spiller – spill melodien
 i A-mixolydisk (G-dur-skala med A som grunntone) for ekte sekkepipe-klang. Orb X skrur tenor-borduren ned.
+
+Presetene **Phaser-sveip, Lo-fi EP, Filter-puls, Komprimert drive** og **Fuzz-ekko** viser effektracket i bruk.
 
 Prøv **modhjulet** og **Orb** på alle presetene – de fleste er koblet til noe (f.eks. vibrato, tremolo, filter eller kornetthet).
 
@@ -124,7 +152,7 @@ Se rotens `README.md` for krav og detaljer. Hvis Logic ikke viser pluginen:
   ikke aliaserer. Granulær syntese leser korn (Hann-vindu) fra de samme bankene.
 - Filter: TPT state variable (Zavalishin/Simper), 24 dB = to kaskaderte trinn. Modulasjon oppdateres hver 16. sample,
   oscillatorer, filter og envelopes per sample.
-- Kilde: `Source/SynthEngine.h` (stemmer, lag, modulasjon, arp, effekter), `Source/Wavetables.h` (bølgebanker),
+- Kilde: `Source/SynthEngine.h` (stemmer, lag, modulasjon, arp, effekter), `Source/Wavetables.h` (bølgebanker), `Source/FxRack.h` (effektracket),
   `Source/Params.h` (parameter-ID-er og lister), `Source/PluginProcessor.*`, `Source/PluginEditor.*` (GUI),
   `Source/FactoryPresets.h`. Reverb og preset-håndtering ligger i `shared/sbaudio_common`.
 - Parameter-ID-er og rekkefølgen i alle valglister må aldri endres (lagrede Logic-prosjekter) – bare legg til på slutten.

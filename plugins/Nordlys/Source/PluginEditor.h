@@ -53,6 +53,33 @@ namespace nordlysui
         void paint (juce::Graphics& g) override { if (painter) painter (g); }
     };
 
+    /** One slot of the FX rack: on switch, effect chooser, move buttons, four type-dependent knobs and mix. */
+    class FxRow : public juce::Component
+    {
+    public:
+        FxRow (NordlysProcessor&, int slot);
+        ~FxRow() override;
+        void resized() override;
+        void paint (juce::Graphics&) override;
+        /** Re-labels the knobs if the effect type has changed (called from the editor's timer). */
+        void refresh (bool force = false);
+
+        std::function<void (int from, int to)> onMove;
+
+    private:
+        void chooseType();
+        void setParam (const juce::String& id, float plain);
+
+        NordlysProcessor& proc;
+        const int slot;
+        int shownType = -1;
+        juce::TextButton power, typeBtn, upBtn, downBtn;
+        juce::Label desc;
+        std::array<std::unique_ptr<sbaudio::Knob>, 5> knobs;   // p1..p4, mix
+        std::vector<std::unique_ptr<juce::AudioProcessorValueTreeState::SliderAttachment>> sliderAtts;
+        std::unique_ptr<juce::AudioProcessorValueTreeState::ButtonAttachment> powerAtt;
+    };
+
     struct ModRow : public juce::Component
     {
         ModRow (NordlysProcessor&, int slot);
@@ -115,7 +142,7 @@ private:
 
     // page tabs
     juce::OwnedArray<juce::TextButton> tabs;
-    nordlysui::Page layerPage, modPage, fxPage;
+    nordlysui::Page layerPage, modPage, fxPage, rackPage;
     int page = 0, currentLayer = 0;
 
     // layer page
@@ -133,6 +160,11 @@ private:
 
     // mod page
     juce::OwnedArray<nordlysui::ModRow> modRows;
+
+    // fx rack page
+    juce::OwnedArray<nordlysui::FxRow> fxRows;
+    juce::ComboBox rackPos;
+    void moveFxSlot (int from, int to);
 
     // arp / fx page
     juce::TextButton arpOn { juce::String (juce::CharPointer_UTF8 ("ARP PÅ")) };
