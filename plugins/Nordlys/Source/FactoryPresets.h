@@ -258,6 +258,53 @@ namespace nordlys
                 .fx (0, fxPhaser, 65.0f, 12.0f, 85.0f, 78.0f, 40.0f).fx (1, fxWidth, 100.0f, 70.0f, 30.0f)
                 .reverb (rHall, 30.0f, 4.5f),
 
+            // FX rack: chorus into a slow, wobbly tape echo
+            B ("Pad – Tape-drøm")
+                .g (ParamIDs::master, -1.0f)
+                .osc (A, oscAnalog, wAnalog, 60.0f).uni (A, 5, 14.0f, 85.0f).filter (A, fltLP24, 1600.0f, 10.0f)
+                .amp (A, 900.0f, 1500.0f, 90.0f, 3000.0f).lfo (A, 2, 0.1f, lfoDrift)
+                .osc (Bl, oscWavetable, wAir, 30.0f).l (Bl, lp::oct, 1.0f).l (Bl, lp::level, 35.0f).filter (Bl, fltLP24, 3000.0f, 5.0f)
+                .amp (Bl, 1500.0f, 1500.0f, 85.0f, 3500.0f)
+                .mod (srcLfo2, dstFine, 8.0f).mod (srcModWheel, dstCutoff, 40.0f).mod (srcOrbX, dstCutoff, 35.0f)
+                .fx (0, fxChorus, 45.0f, 20.0f, 55.0f, 45.0f, 50.0f).fx (1, fxEcho, 28.0f, 80.0f, 55.0f, 40.0f, 75.0f)
+                .reverb (rHall, 30.0f, 5.0f, -30.0f),
+
+            // FX rack: a long hall in the rack (built-in reverb off) and extra width
+            B ("Pad – Frossen hall")
+                .osc (A, oscWavetable, wGlass, 45.0f).uni (A, 4, 10.0f, 90.0f).filter (A, fltLP24, 5000.0f, 5.0f)
+                .amp (A, 1200.0f, 2000.0f, 85.0f, 4000.0f).lfo (A, 2, 0.08f, lfoTriangle)
+                .osc (Bl, oscGranular, wGlass, 60.0f).grain (Bl, 300.0f, 8.0f, 50.0f, 6.0f, 45.0f).l (Bl, lp::level, 45.0f)
+                .filter (Bl, fltLP24, 7000.0f, 0.0f).amp (Bl, 2500.0f, 2000.0f, 90.0f, 5000.0f)
+                .mod (srcLfo2, dstShape, 25.0f, 1).mod (srcOrbX, dstShape, 40.0f).mod (srcModWheel, dstLevel, 50.0f, 2)
+                .fx (0, fxReverb, 45.0f, 60.0f, 90.0f, 62.0f, 15.0f).fx (1, fxWidth, 100.0f, 80.0f, 35.0f)
+                .reverb (rHall, 0.0f, 3.0f),
+
+            // FX rack: slow flanger over a choir pad
+            B ("Pad – Flanger-himmel")
+                .g (ParamIDs::master, -2.0f)
+                .osc (A, oscWavetable, wChoir, 30.0f).uni (A, 4, 12.0f, 80.0f).filter (A, fltLP24, 4000.0f, 10.0f)
+                .amp (A, 800.0f, 1500.0f, 90.0f, 3000.0f).lfo (A, 2, 0.12f, lfoSine)
+                .mod (srcLfo2, dstShape, 30.0f).mod (srcOrbX, dstShape, 40.0f).mod (srcModWheel, dstCutoff, 35.0f)
+                .fx (0, fxFlanger, 50.0f, 8.0f, 70.0f, 80.0f, 35.0f)
+                .reverb (rHall, 35.0f, 5.0f),
+
+            // FX rack: square tremolo as a rhythmic gate
+            B ("Pad – Pulserende gate")
+                .osc (A, oscAnalog, wAnalog, 66.7f).uni (A, 7, 22.0f, 100.0f).filter (A, fltLP24, 3000.0f, 15.0f)
+                .amp (A, 200.0f, 1000.0f, 90.0f, 1500.0f)
+                .mod (srcModWheel, dstCutoff, 40.0f).mod (srcOrbX, dstDetune, 30.0f)
+                .fx (0, fxTremolo, 100.0f, 70.0f, 95.0f, 90.0f, 0.0f).fx (1, fxEcho, 20.0f, 50.0f, 30.0f, 50.0f, 10.0f)
+                .reverb (rPlate, 25.0f, 2.5f),
+
+            // FX rack: granular texture through a Vintage reverb and a phaser
+            B ("Tekstur – Granulær hall")
+                .g (ParamIDs::master, 0.0f)
+                .osc (A, oscGranular, wMetal, 50.0f).grain (A, 90.0f, 10.0f, 70.0f, 15.0f, 35.0f).filter (A, fltLP24, 6000.0f, 10.0f)
+                .amp (A, 1500.0f, 2000.0f, 90.0f, 5000.0f).lfo (A, 2, 0.07f, lfoDrift)
+                .mod (srcLfo2, dstShape, 40.0f).mod (srcOrbX, dstGrainSize, 40.0f).mod (srcOrbY, dstGrainDensity, 40.0f)
+                .fx (0, fxPhaser, 40.0f, 5.0f, 70.0f, 60.0f, 55.0f).fx (1, fxReverb, 50.0f, 100.0f, 80.0f, 45.0f, 30.0f)
+                .reverb (rHall, 0.0f, 3.0f),
+
             // ---------------- Textures / atmospheres ----------------
             B ("Tekstur – Granulær vind")
                 .osc (A, oscGranular, wAir, 50.0f).grain (A, 400.0f, 12.0f, 90.0f, 40.0f, 20.0f).filter (A, fltLP24, 4000.0f, 10.0f)
@@ -542,6 +589,28 @@ namespace nordlys
                 .fx (2, fxEq, 100.0f, 58.0f, 56.0f, 35.0f, 38.0f)
                 .reverb (rPlate, 20.0f, 1.8f),
 
+            // FX rack: tine piano through a slow phaser and stereo auto-pan
+            B ("Keys – Fase-piano")
+                .g (ParamIDs::velSens, 75.0f).g (ParamIDs::master, -1.0f)
+                .osc (A, oscFM, wAnalog, 3.0f).l (A, lp::sym, fmSym (1)).uni (A, 2, 4.0f, 40.0f).l (A, lp::drive, 15.0f)
+                .filter (A, fltLP12, 1600.0f, 5.0f).l (A, lp::fkey, 50.0f)
+                .fenv (A, 0.0f, 1.0f, 1800.0f, 10.0f, 400.0f).amp (A, 1.0f, 6000.0f, 0.0f, 350.0f)
+                .osc (Bl, oscFM, wAnalog, 0.0f).l (Bl, lp::sym, fmSym (6)).filter (Bl, fltLP12, 6000.0f, 0.0f).l (Bl, lp::oct, 1.0f)
+                .fenv (Bl, 0.0f, 1.0f, 60.0f, 0.0f, 60.0f).amp (Bl, 1.0f, 350.0f, 0.0f, 150.0f).l (Bl, lp::level, 22.0f)
+                .mod (srcFiltEnv, dstShape, 22.0f, 1, srcVelocity).mod (srcVelocity, dstCutoff, 45.0f, 1)
+                .mod (srcFiltEnv, dstShape, 30.0f, 2, srcVelocity).mod (srcVelocity, dstLevel, 60.0f, 2)
+                .fx (0, fxPhaser, 45.0f, 18.0f, 70.0f, 70.0f, 40.0f).fx (1, fxTremolo, 100.0f, 50.0f, 40.0f, 0.0f, 100.0f)
+                .reverb (rRoom, 15.0f, 1.4f),
+
+            // FX rack: drawbar organ with overdrive and a fast chorus as a rotary-speaker stand-in
+            B ("Keys – Skitten orgel")
+                .g (ParamIDs::velSens, 0.0f).g (ParamIDs::master, -2.0f)
+                .osc (A, oscWavetable, wOrgan, 70.0f).filter (A, fltOff, 8000.0f, 0.0f).amp (A, 5.0f, 100.0f, 100.0f, 60.0f)
+                .mod (srcModWheel, dstShape, 30.0f).mod (srcOrbX, dstShape, 30.0f)
+                .fx (0, fxDrive, 100.0f, 55.0f, 50.0f, 40.0f, 45.0f).fx (1, fxChorus, 60.0f, 88.0f, 35.0f, 20.0f, 50.0f)
+                .fx (2, fxEq, 100.0f, 55.0f, 58.0f, 45.0f, 42.0f)
+                .reverb (rRoom, 15.0f, 1.2f),
+
             // ---------------- Brass ----------------
             B ("Brass – Synth-brass")
                 .osc (A, oscAnalog, wAnalog, 66.7f).uni (A, 4, 10.0f, 60.0f).filter (A, fltLP24, 800.0f, 15.0f)
@@ -640,6 +709,16 @@ namespace nordlys
                 .fx (0, fxFilter, 100.0f, 45.0f, 55.0f, 52.0f, 45.0f).fx (1, fxChorus, 45.0f).fx (2, fxEcho, 25.0f, 70.0f, 40.0f, 45.0f, 25.0f)
                 .reverb (rRoom, 15.0f, 1.5f),
 
+            // FX rack: drive -> bitcrusher -> compressor on a short stab
+            B ("Synth – Knust stab")
+                .g (ParamIDs::master, 2.0f)
+                .osc (A, oscAnalog, wAnalog, 66.7f).uni (A, 5, 16.0f, 90.0f).filter (A, fltLP24, 1800.0f, 25.0f)
+                .fenv (A, 50.0f, 1.0f, 250.0f, 0.0f, 250.0f).amp (A, 1.0f, 400.0f, 0.0f, 300.0f)
+                .mod (srcVelocity, dstCutoff, 30.0f).mod (srcOrbX, dstCutoff, 40.0f)
+                .fx (0, fxDrive, 100.0f, 60.0f, 55.0f, 60.0f, 45.0f).fx (1, fxCrush, 70.0f, 55.0f, 45.0f, 30.0f, 50.0f)
+                .fx (2, fxComp, 100.0f, 45.0f, 50.0f, 15.0f, 15.0f)
+                .delay (d8D, 15.0f, 30.0f).reverb (rPlate, 20.0f, 1.8f),
+
             // ---------------- Bass ----------------
             B ("Bass – Sub og knurr")
                 .g (ParamIDs::polyMode, (float) modeMono).g (ParamIDs::glide, 40.0f).g (ParamIDs::master, -2.0f)
@@ -729,6 +808,26 @@ namespace nordlys
                 .mod (srcVelocity, dstCutoff, 25.0f).mod (srcModWheel, dstCutoff, 40.0f)
                 .fx (0, fxComp, 100.0f, 45.0f, 45.0f, 25.0f, 25.0f).fx (1, fxDrive, 100.0f, 45.0f, 45.0f, 35.0f, 45.0f)
                 .fx (2, fxEq, 100.0f, 60.0f, 44.0f, 40.0f, 45.0f)
+                .reverb (rRoom, 0.0f, 1.0f),
+
+            // FX rack: saw bass, filter wobbling at a slow rate, drive and compression
+            B ("Bass – Knurr")
+                .g (ParamIDs::polyMode, (float) modeMono).g (ParamIDs::glide, 25.0f).g (ParamIDs::master, 2.0f)
+                .osc (A, oscAnalog, wAnalog, 66.7f).l (A, lp::oct, -1.0f).uni (A, 2, 10.0f, 30.0f).filter (A, fltOff, 8000.0f, 0.0f)
+                .amp (A, 1.0f, 500.0f, 95.0f, 120.0f)
+                .osc (Bl, oscAnalog, wAnalog, 0.0f).l (Bl, lp::oct, -2.0f).l (Bl, lp::level, 60.0f).filter (Bl, fltOff, 8000.0f, 0.0f)
+                .amp (Bl, 1.0f, 500.0f, 95.0f, 120.0f)
+                .mod (srcModWheel, dstLevel, -40.0f, 2)
+                .fx (0, fxFilter, 100.0f, 48.0f, 60.0f, 55.0f, 30.0f).fx (1, fxDrive, 100.0f, 55.0f, 40.0f, 50.0f, 45.0f)
+                .fx (2, fxComp, 100.0f, 50.0f, 45.0f, 20.0f, 15.0f)
+                .reverb (rRoom, 0.0f, 1.0f),
+
+            // FX rack: sine sub with a 10-bit crusher and an EQ lift for small speakers
+            B ("Bass – Lo-fi sub")
+                .g (ParamIDs::polyMode, (float) modeMono).g (ParamIDs::glide, 15.0f).g (ParamIDs::master, 2.0f)
+                .osc (A, oscAnalog, wAnalog, 10.0f).l (A, lp::oct, -1.0f).filter (A, fltOff, 8000.0f, 0.0f)
+                .amp (A, 2.0f, 600.0f, 90.0f, 150.0f)
+                .fx (0, fxCrush, 100.0f, 45.0f, 50.0f, 50.0f, 50.0f).fx (1, fxEq, 100.0f, 55.0f, 62.0f, 40.0f, 45.0f)
                 .reverb (rRoom, 0.0f, 1.0f),
 
             // ---------------- Lead ----------------
@@ -837,6 +936,24 @@ namespace nordlys
                 .fx (0, fxDrive, 100.0f, 70.0f, 50.0f, 55.0f, 45.0f).fx (1, fxEcho, 30.0f, 70.0f, 50.0f, 45.0f, 40.0f)
                 .reverb (rPlate, 18.0f, 2.0f),
 
+            // FX rack: square lead, hard bitcrush and a dotted echo
+            B ("Lead – Bitknas")
+                .g (ParamIDs::polyMode, (float) modeMono).g (ParamIDs::glide, 30.0f).g (ParamIDs::master, 2.0f)
+                .osc (A, oscAnalog, wAnalog, 100.0f).l (A, lp::sym, 35.0f).filter (A, fltLP24, 6000.0f, 10.0f)
+                .amp (A, 2.0f, 400.0f, 85.0f, 200.0f).lfo (A, 1, 6.0f, lfoSine, 400.0f)
+                .mod (srcLfo1, dstFine, 15.0f, 0, srcModWheel).mod (srcOrbX, dstSym, 30.0f)
+                .fx (0, fxCrush, 100.0f, 72.0f, 65.0f, 25.0f, 50.0f).fx (1, fxEcho, 25.0f, 70.0f, 45.0f, 55.0f, 10.0f)
+                .reverb (rRoom, 15.0f, 1.2f),
+
+            // FX rack: 80s-style saw lead – chorus, dotted-eighth echo and a plate in the rack
+            B ("Lead – Synthwave")
+                .g (ParamIDs::polyMode, (float) modeLegato).g (ParamIDs::glide, 60.0f).g (ParamIDs::master, 6.0f)
+                .osc (A, oscAnalog, wAnalog, 66.7f).uni (A, 3, 12.0f, 60.0f).filter (A, fltLP24, 3500.0f, 20.0f)
+                .fenv (A, 20.0f, 5.0f, 400.0f, 60.0f, 300.0f).amp (A, 5.0f, 600.0f, 90.0f, 400.0f).lfo (A, 1, 5.0f, lfoSine, 700.0f)
+                .mod (srcLfo1, dstFine, 12.0f).mod (srcModWheel, dstCutoff, 40.0f).mod (srcOrbX, dstCutoff, 35.0f)
+                .fx (0, fxChorus, 40.0f).fx (1, fxEcho, 30.0f, 70.0f, 50.0f, 55.0f, 15.0f).fx (2, fxReverb, 25.0f, 80.0f, 45.0f, 55.0f, 10.0f)
+                .reverb (rHall, 0.0f, 3.0f),
+
             // ---------------- Arp ----------------
             B ("Arp – Krystallpuls")
                 .arp (arpUpDown, a16, 2, 45.0f).g (ParamIDs::master, 0.0f)
@@ -906,6 +1023,24 @@ namespace nordlys
                 .mod (srcOrbX, dstShape, 40.0f).mod (srcModWheel, dstCutoff, 30.0f)
                 .orb (0.0f, 0.0f, 0.05f, 40.0f).delay (d4D, 25.0f, 45.0f).reverb (rHall, 50.0f, 7.0f),
 
+            // FX rack: plucky arp into a triplet echo cascade and a wide stereo field
+            B ("Arp – Ekko-kaskade")
+                .arp (arpUpDown, a8, 2, 35.0f).g (ParamIDs::master, 4.0f)
+                .osc (A, oscWavetable, wGlass, 55.0f).filter (A, fltLP24, 4500.0f, 15.0f).fenv (A, 35.0f, 1.0f, 250.0f, 0.0f, 250.0f)
+                .amp (A, 1.0f, 350.0f, 0.0f, 300.0f)
+                .mod (srcOrbX, dstCutoff, 40.0f).mod (srcModWheel, dstShape, 40.0f)
+                .fx (0, fxEcho, 40.0f, 30.0f, 75.0f, 50.0f, 20.0f).fx (1, fxWidth, 100.0f, 85.0f, 30.0f)
+                .reverb (rHall, 25.0f, 4.0f),
+
+            // FX rack: resonant filter in the rack sweeping slowly over a 16th arp
+            B ("Arp – Filtersveip")
+                .arp (arpUp, a16, 2, 50.0f).g (ParamIDs::master, 1.0f)
+                .osc (A, oscAnalog, wAnalog, 66.7f).uni (A, 2, 8.0f, 50.0f).filter (A, fltOff, 8000.0f, 0.0f)
+                .amp (A, 1.0f, 250.0f, 30.0f, 150.0f)
+                .mod (srcModWheel, dstDetune, 30.0f)
+                .fx (0, fxFilter, 100.0f, 55.0f, 75.0f, 22.0f, 50.0f).fx (1, fxEcho, 20.0f, 70.0f, 40.0f, 50.0f, 15.0f)
+                .reverb (rRoom, 20.0f, 1.5f),
+
             // ---------------- FX ----------------
             B ("FX – Oppsveip")
                 .osc (A, oscNoise, wAnalog, 80.0f).filter (A, fltBP, 200.0f, 60.0f).l (A, lp::spread, 100.0f)
@@ -932,6 +1067,25 @@ namespace nordlys
                 .amp (A, 5.0f, 500.0f, 100.0f, 300.0f).lfo (A, 1, 2.0f, lfoSquare)
                 .mod (srcLfo1, dstPitch, 10.0f).mod (srcModWheel, dstLfo1Rate, 50.0f)
                 .g (ParamIDs::master, -6.0f).reverb (rRoom, 20.0f, 1.5f),
+
+            // FX rack: noise through a bandpassy filter LFO and a crusher – a radio between stations
+            B ("FX – Radiostøy")
+                .g (ParamIDs::master, 0.0f)
+                .osc (A, oscNoise, wAnalog, 60.0f).filter (A, fltBP, 1500.0f, 50.0f).amp (A, 200.0f, 500.0f, 90.0f, 800.0f)
+                .osc (Bl, oscFM, wAnalog, 40.0f).l (Bl, lp::sym, fmSym (8)).l (Bl, lp::level, 30.0f).filter (Bl, fltBP, 2000.0f, 30.0f)
+                .amp (Bl, 100.0f, 500.0f, 80.0f, 800.0f).lfo (Bl, 1, 0.3f, lfoSH)
+                .mod (srcLfo1, dstPitch, 30.0f, 2).mod (srcOrbX, dstCutoff, 50.0f)
+                .fx (0, fxFilter, 100.0f, 62.0f, 65.0f, 35.0f, 40.0f).fx (1, fxCrush, 100.0f, 70.0f, 70.0f, 30.0f, 55.0f)
+                .reverb (rRoom, 20.0f, 1.5f),
+
+            // FX rack: short blips that repeat almost forever in a saturating tape echo
+            B ("FX – Uendelig ekko")
+                .g (ParamIDs::master, 0.0f)
+                .osc (A, oscFM, wAnalog, 30.0f).l (A, lp::sym, fmSym (5)).filter (A, fltLP24, 5000.0f, 20.0f)
+                .amp (A, 1.0f, 150.0f, 0.0f, 100.0f)
+                .mod (srcRandom, dstPan, 60.0f).mod (srcOrbX, dstShape, 40.0f)
+                .fx (0, fxEcho, 45.0f, 70.0f, 95.0f, 40.0f, 45.0f).fx (1, fxReverb, 30.0f, 60.0f, 70.0f, 40.0f, 10.0f)
+                .reverb (rHall, 0.0f, 3.0f)
         };
     }
 }

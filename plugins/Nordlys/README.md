@@ -94,22 +94,22 @@ Velg i menyen øverst (eller bla med `<` `>`). Menyen er delt i undermenyer ette
 **Søk:** trykk forstørrelsesglasset (eller *Søk …* i menyen) og skriv deler av navnet eller kategorien, f.eks.
 «piano» eller «pad varm». Piltastene flytter, klikk prøver en preset uten å lukke søket, og dobbeltklikk eller Enter
 velger og lukker.
-Fabrikk-presetene vises også i Logics egen preset-meny. Totalt 99 presets:
+Fabrikk-presetene vises også i Logics egen preset-meny. Totalt 115 presets:
 
 | Kategori | Presets |
 |---|---|
-| **Pad** (17) | Nordlys · Varm analog · Glassmorgen · Kor i katedral · Dyp drone · Vinterlys · Polarnatt · Sølvstrenger · Myk 80-talls · Pulserende · Fjellvann · Bølgende hav · Glødende kor · Lys og luft · Tidevann · Varm ballade · Phaser-sveip |
-| **Tekstur** (11) | Granulær vind · Skimrende stjerner · Digitalt hav · Isflak · Regn på taket · Maskinrom · Hvisken · Krystallgrotte · Fjern radio · Stjernestøv · Puls i mørket |
+| **Pad** (21) | Nordlys · Varm analog · Glassmorgen · Kor i katedral · Dyp drone · Vinterlys · Polarnatt · Sølvstrenger · Myk 80-talls · Pulserende · Fjellvann · Bølgende hav · Glødende kor · Lys og luft · Tidevann · Varm ballade · Phaser-sveip · Tape-drøm · Frossen hall · Flanger-himmel · Pulserende gate |
+| **Tekstur** (12) | Granulær vind · Skimrende stjerner · Digitalt hav · Isflak · Regn på taket · Maskinrom · Hvisken · Krystallgrotte · Fjern radio · Stjernestøv · Puls i mørket · Granulær hall |
 | **Atmosfære** (7) | Fjern tone · Nordlysdans · Dyp skog · Kosmisk drone · Sakral · Uro · Morgendis |
-| **Keys** (13) | Elektrisk piano · Glassklokker · Orgel · Vintage EP · Myk klokke-EP · Celesta · Vibrafon · Kirkeorgel · Rock-orgel · 80-talls FM-piano · Rhodes-stil · Pianopad · Lo-fi EP |
+| **Keys** (15) | Elektrisk piano · Glassklokker · Orgel · Vintage EP · Myk klokke-EP · Celesta · Vibrafon · Kirkeorgel · Rock-orgel · 80-talls FM-piano · Rhodes-stil · Pianopad · Lo-fi EP · Fase-piano · Skitten orgel |
 | **Strings** (4) | Ensemble · Langsomme · Pizzicato · Høye fioliner |
 | **Brass** (3) | Synth-brass · Myke horn · Stab |
-| **Synth** (4) | Supersaw · Akkord-stab · Retro-poly · Filter-puls |
+| **Synth** (5) | Supersaw · Akkord-stab · Retro-poly · Filter-puls · Knust stab |
 | **Pluck** (6) | Harpe i tåke · Glass-pluck · Kalimba · Marimba · Analog pluck · Digital klokke |
-| **Bass** (10) | Sub og knurr · Wobble · Fet analog · Sub sinus · FM-bass · Pluck-bass · Reese · Acid · Mørk drone-bass · Komprimert drive |
-| **Lead** (10) | Nordlys-lead · Synkron kvadrat · Myk sinus · Skrikende sag · Fløyteaktig · Glide-lead · Chiptune · Kor-lead · Sekkepipe · Fuzz-ekko |
-| **Arp** (9) | Krystallpuls · Analog sekvens · Glassregn · Akkordpuls · Trioler i tåke · Rask sekvens · Klokkespill · Mørk bass-sekvens · Drømmende |
-| **FX** (4) | Oppsveip · Romvind · Laser · Sirene |
+| **Bass** (12) | Sub og knurr · Wobble · Fet analog · Sub sinus · FM-bass · Pluck-bass · Reese · Acid · Mørk drone-bass · Komprimert drive · Knurr · Lo-fi sub |
+| **Lead** (12) | Nordlys-lead · Synkron kvadrat · Myk sinus · Skrikende sag · Fløyteaktig · Glide-lead · Chiptune · Kor-lead · Sekkepipe · Fuzz-ekko · Bitknas · Synthwave |
+| **Arp** (11) | Krystallpuls · Analog sekvens · Glassregn · Akkordpuls · Trioler i tåke · Rask sekvens · Klokkespill · Mørk bass-sekvens · Drømmende · Ekko-kaskade · Filtersveip |
+| **FX** (6) | Oppsveip · Romvind · Laser · Sirene · Radiostøy · Uendelig ekko |
 
 **Keys – 80-talls FM-piano** er laget i ånden til det klassiske FM-el-pianoet fra 80-tallet: hardt anslag gir et lyst,
 metallisk «tine»-angrep som raskt blir til en rund tone. Modhjulet gir auto-pan-tremolo.
@@ -120,7 +120,31 @@ Modhjulet gir stereo-tremolo som på et suitcase-piano, og Orb X gir mer bark.
 **Lead – Sekkepipe** har to bordun-lag (A3 og A2) som ligger fast på A uansett hvilken tone du spiller – spill melodien
 i A-mixolydisk (G-dur-skala med A som grunntone) for ekte sekkepipe-klang. Orb X skrur tenor-borduren ned.
 
-Presetene **Phaser-sveip, Lo-fi EP, Filter-puls, Komprimert drive** og **Fuzz-ekko** viser effektracket i bruk.
+Disse presetene bruker effektracket (fanen EFFEKTER) – fine utgangspunkt for å se hva effektene gjør:
+
+| Preset | Effekter |
+|---|---|
+| Pad – Phaser-sveip | Phaser → Stereo Width |
+| Pad – Tape-drøm | Chorus → Echo med mye wobble |
+| Pad – Frossen hall | Lang Reverb i racket → Stereo Width |
+| Pad – Flanger-himmel | Langsom Flanger |
+| Pad – Pulserende gate | Firkant-Tremolo som rytmisk gate → Echo |
+| Tekstur – Granulær hall | Phaser → Vintage-Reverb |
+| Keys – Lo-fi EP | Bitcrusher → Tremolo → EQ |
+| Keys – Fase-piano | Phaser → Auto-pan (Tremolo med Stereo) |
+| Keys – Skitten orgel | Drive → rask Chorus → EQ |
+| Synth – Filter-puls | Filter med LFO → Chorus → Echo |
+| Synth – Knust stab | Drive → Bitcrusher → Compressor |
+| Bass – Komprimert drive | Compressor → Drive → EQ |
+| Bass – Knurr | Filter med LFO → Drive → Compressor |
+| Bass – Lo-fi sub | Bitcrusher → EQ |
+| Lead – Fuzz-ekko | Drive → Echo |
+| Lead – Bitknas | Bitcrusher → Echo |
+| Lead – Synthwave | Chorus → Echo → Plate-Reverb |
+| Arp – Ekko-kaskade | Triol-Echo → Stereo Width |
+| Arp – Filtersveip | Resonant Filter med LFO → Echo |
+| FX – Radiostøy | Filter med LFO → Bitcrusher |
+| FX – Uendelig ekko | Echo med nesten full feedback → Reverb |
 
 Prøv **modhjulet** og **Orb** på alle presetene – de fleste er koblet til noe (f.eks. vibrato, tremolo, filter eller kornetthet).
 
