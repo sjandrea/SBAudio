@@ -6,8 +6,8 @@ using sbaudio::uiFont;
 
 namespace
 {
-    const Colour auraCol { 0xff8fa8ff };   // soft blue-violet
-    const Colour auraWarm { 0xffd9b8ff };
+    const Colour auraCol { 0xffa99bff };   // violet (theme accent)
+    const Colour auraWarm { 0xffe6dcff };
     const Colour bassCol { 0xff7fd8c4 };
 
     String fmtTime (float s)
@@ -72,10 +72,7 @@ namespace auraui
     void DecayDisplay::paint (Graphics& g)
     {
         auto full = getLocalBounds().toFloat();
-        g.setColour (col::well);
-        g.fillRoundedRectangle (full, 6.0f);
-        g.setColour (col::panelEdge);
-        g.drawRoundedRectangle (full.reduced (0.5f), 6.0f, 1.0f);
+        sbaudio::drawWell (g, full.reduced (2.0f));
 
         const auto& c = aura::config (s.algo);
         const float sizeMul = aura::sizeMultiplier (s.size);
@@ -278,11 +275,11 @@ namespace auraui
         const float w = (r.getWidth() - 4.0f) / 2.0f;
         auto bar = [&] (Rectangle<float> b, float db)
         {
-            g.setColour (col::well);
-            g.fillRoundedRectangle (b, 3.0f);
+            sbaudio::drawWell (g, b.reduced (1.0f), 3.0f);
             const float p = jlimit (0.0f, 1.0f, (db + 60.0f) / 60.0f);
-            auto f = b.withTop (b.getBottom() - b.getHeight() * p);
-            g.setColour (db > -1.0f ? col::red : auraCol);
+            auto f = b.reduced (2.0f).withTop (b.getBottom() - 2.0f - (b.getHeight() - 4.0f) * p);
+            const auto mc = db > -1.0f ? col::red : auraCol;
+            g.setGradientFill (ColourGradient (mc.brighter (0.4f), f.getX(), 0.0f, mc.darker (0.3f), f.getRight(), 0.0f, false));
             g.fillRoundedRectangle (f, 3.0f);
         };
         bar (r.withWidth (w), levL);
@@ -410,30 +407,22 @@ void AuraEditor::layoutContent()
 void AuraEditor::paintContent (Graphics& g)
 {
     const auto full = content.getLocalBounds().toFloat();
-    g.fillAll (col::bg);
-
-    auto bar = full.withHeight (44.0f);
-    g.setColour (col::panel);
-    g.fillRect (bar);
-    g.setColour (col::panelEdge);
-    g.fillRect (bar.removeFromBottom (1.0f));
+    sbaudio::drawBackground (g, full);
+    sbaudio::drawTopBar (g, full.withHeight (44.0f));
     sbaudio::drawBrandTitle (g, { 14.0f, 0.0f, 340.0f, 44.0f }, "Aura", "REVERB", auraCol);
 
     auto kp = knobPanel.toFloat();
-    g.setColour (col::panel);
-    g.fillRoundedRectangle (kp, 6.0f);
-    g.setColour (col::panelEdge);
-    g.drawRoundedRectangle (kp.reduced (0.5f), 6.0f, 1.0f);
+    sbaudio::drawPanel (g, kp);
 
     // separator between the main and the shaping controls
     const float sx = (float) decay.getRight() + 20.0f;
+    g.setColour (Colours::black.withAlpha (0.45f));
     g.drawVerticalLine (roundToInt (sx), kp.getY() + 18.0f, kp.getBottom() - 18.0f);
+    g.setColour (Colours::white.withAlpha (0.07f));
+    g.drawVerticalLine (roundToInt (sx) + 1, kp.getY() + 18.0f, kp.getBottom() - 18.0f);
 
     auto mp = mixPanel.toFloat();
-    g.setColour (col::panel);
-    g.fillRoundedRectangle (mp, 6.0f);
-    g.setColour (col::panelEdge);
-    g.drawRoundedRectangle (mp.reduced (0.5f), 6.0f, 1.0f);
+    sbaudio::drawPanel (g, mp);
 
     g.setColour (col::textDim);
     g.setFont (uiFont (9.5f, true));

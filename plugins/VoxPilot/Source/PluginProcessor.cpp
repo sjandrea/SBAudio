@@ -48,6 +48,7 @@ VoxPilotProcessor::VoxPilotProcessor()
                           .withInput  ("Sidechain", juce::AudioChannelSet::stereo(), false)),
       apvts (*this, nullptr, "VoxPilotState", createLayout())
 {
+    sbaudio::setTheme (sbaudio::themes::voxPilot());
     auto f = [this] (const char* id) { return dynamic_cast<APF*> (apvts.getParameter (id)); };
     pTarget    = f (ParamIDs::target);
     pDetect    = f (ParamIDs::detect);

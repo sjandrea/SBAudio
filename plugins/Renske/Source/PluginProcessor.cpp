@@ -146,6 +146,7 @@ RenskeProcessor::RenskeProcessor()
                           .withInput ("Sidechain", AudioChannelSet::stereo(), false)),
       apvts (*this, nullptr, "Renske", createLayout())
 {
+    sbaudio::setTheme (sbaudio::themes::renske());
     presets = std::make_unique<sbaudio::PresetManager> (apvts, "Renske", ".renskepreset",
                                                         renske::factoryPresets(),
                                                         Array<Identifier> { profileId, profileBinsId });

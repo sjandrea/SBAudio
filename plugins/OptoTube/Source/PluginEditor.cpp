@@ -26,10 +26,7 @@ namespace
 
     void drawWell (Graphics& g, Rectangle<float> r)
     {
-        g.setColour (col::well);
-        g.fillRoundedRectangle (r, 6.0f);
-        g.setColour (col::panelEdge);
-        g.drawRoundedRectangle (r.reduced (0.5f), 6.0f, 1.0f);
+        sbaudio::drawWell (g, r.reduced (2.0f));
     }
 
     String dbString (float db) { return db <= -99.0f ? String ("-inf") : String (db, 1); }
@@ -271,13 +268,11 @@ namespace optoui
             auto labelR = b.removeFromBottom (14.0f);
             auto valueR = b.removeFromTop (14.0f);
             b.removeFromTop (2.0f);
-            g.setColour (col::well);
-            g.fillRoundedRectangle (b, 2.0f);
-            g.setColour (col::panelEdge);
-            g.drawRoundedRectangle (b.reduced (0.5f), 2.0f, 1.0f);
+            sbaudio::drawWell (g, b.reduced (1.0f), 3.0f);
             t = jlimit (0.0f, 1.0f, t);
+            b = b.reduced (2.0f);
             auto fill = fromTop ? b.withHeight (b.getHeight() * t) : b.withTop (b.getBottom() - b.getHeight() * t);
-            g.setColour (c);
+            g.setGradientFill (ColourGradient (c.brighter (0.4f), fill.getX(), 0.0f, c.darker (0.3f), fill.getRight(), 0.0f, false));
             g.fillRoundedRectangle (fill.reduced (1.0f, 0.0f), 2.0f);
             g.setColour (col::textDim);
             g.setFont (uiFont (9.5f, true));
@@ -403,17 +398,14 @@ void OptoTubeEditor::layoutContent()
 void OptoTubeEditor::paintContent (Graphics& g)
 {
     const auto full = content.getLocalBounds().toFloat();
-    g.fillAll (col::bg);
+    sbaudio::drawBackground (g, full);
 
     // ---- top bar ----
-    auto bar = full.withHeight (44.0f);
-    g.setColour (col::panel);
-    g.fillRect (bar);
-    g.setColour (col::panelEdge);
-    g.fillRect (bar.removeFromBottom (1.0f));
+    sbaudio::drawTopBar (g, full.withHeight (44.0f));
     sbaudio::drawBrandTitle (g, { 14.0f, 0.0f, 340.0f, 44.0f }, "OptoTube", "COMPRESSOR", optoCol);
 
     // detector HPF label
+    g.setColour (col::textDim);
     g.setFont (uiFont (10.0f, true));
     g.drawText ("DETEKTOR-HPF", Rectangle<float> ((float) hpfBox.getX() - 110.0f, (float) hpfBox.getY(), 102.0f, (float) hpfBox.getHeight()),
                 Justification::centredRight);
@@ -422,10 +414,7 @@ void OptoTubeEditor::paintContent (Graphics& g)
     auto panel = [&] (Rectangle<int> rr, const String& title, const String& note, bool dimNote)
     {
         auto r = rr.toFloat();
-        g.setColour (col::panel);
-        g.fillRoundedRectangle (r, 6.0f);
-        g.setColour (col::panelEdge);
-        g.drawRoundedRectangle (r.reduced (0.5f), 6.0f, 1.0f);
+        sbaudio::drawPanel (g, r);
         auto head = r.reduced (16.0f, 12.0f).removeFromTop (16.0f);
         g.setColour (optoCol);
         g.setFont (uiFont (11.0f, true));

@@ -62,6 +62,7 @@ StressulfProcessor::StressulfProcessor()
                           .withOutput ("Output", AudioChannelSet::stereo(), true)),
       apvts (*this, nullptr, "Stressulf", createLayout())
 {
+    sbaudio::setTheme (sbaudio::themes::stressulf());
     presets = std::make_unique<sbaudio::PresetManager> (apvts, "Stressulf", ".stressulfpreset",
                                                         stressulf::factoryPresets());
 }

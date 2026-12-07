@@ -59,6 +59,7 @@ DominaProcessor::DominaProcessor()
                           .withOutput ("Output", AudioChannelSet::stereo(), true)),
       apvts (*this, nullptr, "Glans", createLayout())   // state type kept from the Glans days (saved projects)
 {
+    sbaudio::setTheme (sbaudio::themes::domina());
     pStyle       = apvts.getRawParameterValue (ParamIDs::style);
     pLoudness    = apvts.getRawParameterValue (ParamIDs::loudness);
     pLow         = apvts.getRawParameterValue (ParamIDs::low);

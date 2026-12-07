@@ -484,22 +484,14 @@ void FossEditor::layoutContent()
 void FossEditor::paintContent (Graphics& g)
 {
     const auto full = content.getLocalBounds().toFloat();
-    g.fillAll (col::bg);
-
-    auto bar = full.withHeight (44.0f);
-    g.setColour (col::panel);
-    g.fillRect (bar);
-    g.setColour (col::panelEdge);
-    g.fillRect (bar.removeFromBottom (1.0f));
+    sbaudio::drawBackground (g, full);
+    sbaudio::drawTopBar (g, full.withHeight (44.0f));
     sbaudio::drawBrandTitle (g, { 14.0f, 0.0f, 340.0f, 44.0f }, "Foss", "SMART EQ", fossCol);
 
     auto panel = [&] (Rectangle<int> r, const String& title, const String& sub, Colour accent)
     {
         auto f = r.toFloat();
-        g.setColour (col::panel);
-        g.fillRoundedRectangle (f, 6.0f);
-        g.setColour (col::panelEdge);
-        g.drawRoundedRectangle (f.reduced (0.5f), 6.0f, 1.0f);
+        sbaudio::drawPanel (g, f);
         auto head = f.reduced (14.0f, 10.0f).removeFromTop (16.0f);
         g.setColour (accent);
         g.setFont (uiFont (10.5f, true));

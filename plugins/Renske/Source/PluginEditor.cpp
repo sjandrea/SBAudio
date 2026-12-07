@@ -13,18 +13,12 @@ namespace
 
     void drawWell (Graphics& g, Rectangle<float> r)
     {
-        g.setColour (col::well);
-        g.fillRoundedRectangle (r, 6.0f);
-        g.setColour (col::panelEdge);
-        g.drawRoundedRectangle (r.reduced (0.5f), 6.0f, 1.0f);
+        sbaudio::drawWell (g, (r).reduced (2.0f));
     }
 
     void drawPanel (Graphics& g, Rectangle<float> r)
     {
-        g.setColour (col::panel);
-        g.fillRoundedRectangle (r, 6.0f);
-        g.setColour (col::panelEdge);
-        g.drawRoundedRectangle (r.reduced (0.5f), 6.0f, 1.0f);
+        sbaudio::drawPanel (g, r);
     }
 
     struct ParamText { const char* id; const char* caption; const char* tip; };
@@ -917,13 +911,8 @@ void RenskeEditor::layoutContent()
 void RenskeEditor::paintContent (Graphics& g)
 {
     const auto full = content.getLocalBounds().toFloat();
-    g.fillAll (col::bg);
-
-    auto bar = full.withHeight (44.0f);
-    g.setColour (col::panel);
-    g.fillRect (bar);
-    g.setColour (col::panelEdge);
-    g.fillRect (bar.removeFromBottom (1.0f));
+    sbaudio::drawBackground (g, full);
+    sbaudio::drawTopBar (g, full.withHeight (44.0f));
     sbaudio::drawBrandTitle (g, { 14.0f, 0.0f, 340.0f, 44.0f }, "Renske", "REPAIR", rCol);
 
     drawPanel (g, chainPanel.toFloat());

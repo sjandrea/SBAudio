@@ -83,6 +83,7 @@ DovregubbenProcessor::DovregubbenProcessor()
                           .withOutput ("Output", AudioChannelSet::stereo(), true)),
       apvts (*this, nullptr, "Dovregubben", createLayout())
 {
+    sbaudio::setTheme (sbaudio::themes::dovregubben());
     static_assert (numIds == 19, "parameter pointer table");
     for (int i = 0; i < numIds; ++i)
         p[i] = apvts.getRawParameterValue (ids[i]);

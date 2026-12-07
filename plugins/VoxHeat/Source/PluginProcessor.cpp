@@ -38,6 +38,7 @@ VoxHeatProcessor::VoxHeatProcessor()
                           .withOutput ("Output", juce::AudioChannelSet::stereo(), true)),
       apvts (*this, nullptr, "PARAMS", createLayout())
 {
+    sbaudio::setTheme (sbaudio::themes::voxHeat());
     pInput  = apvts.getRawParameterValue ("input");
     pDrive  = apvts.getRawParameterValue ("drive");
     pChar   = apvts.getRawParameterValue ("character");

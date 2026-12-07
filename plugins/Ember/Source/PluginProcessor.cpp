@@ -87,6 +87,7 @@ EmberProcessor::EmberProcessor()
                           .withOutput ("Output", AudioChannelSet::stereo(), true)),
       apvts (*this, nullptr, "Ember", createLayout())
 {
+    sbaudio::setTheme (sbaudio::themes::ember());
     pInput    = apvts.getRawParameterValue (ParamIDs::input);
     pOutput   = apvts.getRawParameterValue (ParamIDs::output);
     pMix      = apvts.getRawParameterValue (ParamIDs::mix);

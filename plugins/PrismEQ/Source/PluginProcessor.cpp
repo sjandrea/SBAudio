@@ -116,6 +116,7 @@ PrismEQProcessor::PrismEQProcessor()
                           .withInput  ("Sidechain", AudioChannelSet::stereo(), false)),
       apvts (*this, nullptr, "PrismEQState", createLayout())
 {
+    sbaudio::setTheme (sbaudio::themes::prismEq());
     pOutput    = apvts.getRawParameterValue (ParamIDs::output);
     pAutoGain  = apvts.getRawParameterValue (ParamIDs::autoGain);
     pGainScale = apvts.getRawParameterValue (ParamIDs::gainScale);

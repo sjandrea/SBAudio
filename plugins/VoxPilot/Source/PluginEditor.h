@@ -6,12 +6,13 @@
 
 namespace vpcol
 {
-    const juce::Colour bg        { 0xff0f1115 };
-    const juce::Colour panel     { 0xff181b21 };
-    const juce::Colour panelEdge { 0xff262a33 };
-    const juce::Colour well      { 0xff0b0d10 };
-    const juce::Colour text      { 0xffc9ced6 };
-    const juce::Colour textDim   { 0xff6d7480 };
+    // base colours follow the theme (sbaudio::themes::voxPilot, set by the processor)
+    inline const juce::Colour& bg        = sbaudio::colours::bg;
+    inline const juce::Colour& panel     = sbaudio::colours::panel;
+    inline const juce::Colour& panelEdge = sbaudio::colours::panelEdge;
+    inline const juce::Colour& well      = sbaudio::colours::well;
+    inline const juce::Colour& text      = sbaudio::colours::text;
+    inline const juce::Colour& textDim   = sbaudio::colours::textDim;
     const juce::Colour accent    { 0xff3fd0c9 }; // cyan  – output / target
     const juce::Colour gain      { 0xffffa53d }; // amber – rider gain
     const juce::Colour vocal     { 0xff5a6b8c }; // slate – raw vocal level

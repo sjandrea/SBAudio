@@ -178,6 +178,7 @@ NordlysProcessor::NordlysProcessor()
     : AudioProcessor (BusesProperties().withOutput ("Output", AudioChannelSet::stereo(), true)),
       apvts (*this, nullptr, "Nordlys", createLayout())
 {
+    sbaudio::setTheme (sbaudio::themes::nordlys());
     auto raw = [this] (const String& id)
     {
         auto* p = apvts.getRawParameterValue (id);

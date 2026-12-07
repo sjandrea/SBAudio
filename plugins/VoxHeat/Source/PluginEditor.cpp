@@ -36,10 +36,7 @@ namespace
 
     void drawWell (Graphics& g, Rectangle<float> r)
     {
-        g.setColour (col::well);
-        g.fillRoundedRectangle (r, 6.0f);
-        g.setColour (col::panelEdge);
-        g.drawRoundedRectangle (r.reduced (0.5f), 6.0f, 1.0f);
+        sbaudio::drawWell (g, (r).reduced (2.0f));
     }
 
     String dbString (float db) { return db <= -99.0f ? String ("-inf") : String (db, 1); }
@@ -389,24 +386,15 @@ void VoxHeatEditor::layoutContent()
 void VoxHeatEditor::paintContent (Graphics& g)
 {
     const auto full = content.getLocalBounds().toFloat();
-    g.fillAll (col::bg);
-
-    // ---- top bar ----
-    auto bar = full.withHeight (44.0f);
-    g.setColour (col::panel);
-    g.fillRect (bar);
-    g.setColour (col::panelEdge);
-    g.fillRect (bar.removeFromBottom (1.0f));
+    sbaudio::drawBackground (g, full);
+    sbaudio::drawTopBar (g, full.withHeight (44.0f));
     sbaudio::drawBrandTitle (g, { 14.0f, 0.0f, 340.0f, 44.0f }, "VoxHeat", "SATURATION", heatCol);
 
     // ---- knob panels ----
     auto panel = [&] (Rectangle<int> rr, const String& title, const String& note)
     {
         auto r = rr.toFloat();
-        g.setColour (col::panel);
-        g.fillRoundedRectangle (r, 6.0f);
-        g.setColour (col::panelEdge);
-        g.drawRoundedRectangle (r.reduced (0.5f), 6.0f, 1.0f);
+        sbaudio::drawPanel (g, r);
         auto head = r.reduced (16.0f, 12.0f).removeFromTop (16.0f);
         g.setColour (heatCol);
         g.setFont (uiFont (11.0f, true));

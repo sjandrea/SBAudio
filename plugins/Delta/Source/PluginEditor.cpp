@@ -10,21 +10,8 @@ namespace
     const Colour deltaCol  { 0xff5fd4ff };   // river blue
     const Colour deltaCol2 { 0xffb48cff };
 
-    void drawWell (Graphics& g, Rectangle<float> r, float radius = 6.0f)
-    {
-        g.setColour (col::well);
-        g.fillRoundedRectangle (r, radius);
-        g.setColour (col::panelEdge);
-        g.drawRoundedRectangle (r.reduced (0.5f), radius, 1.0f);
-    }
-
-    void drawPanel (Graphics& g, Rectangle<float> r)
-    {
-        g.setColour (col::panel);
-        g.fillRoundedRectangle (r, 8.0f);
-        g.setColour (col::panelEdge);
-        g.drawRoundedRectangle (r.reduced (0.5f), 8.0f, 1.0f);
-    }
+    void drawWell (Graphics& g, Rectangle<float> r, float radius = 6.0f) { sbaudio::drawWell (g, r, radius); }
+    void drawPanel (Graphics& g, Rectangle<float> r) { sbaudio::drawPanel (g, r, 8.0f); }
 
     String timeText (double s, bool tenths = true)
     {
@@ -304,7 +291,7 @@ namespace deltaui
     void EmptyState::paint (Graphics& g)
     {
         auto r = getLocalBounds().toFloat().reduced (2.0f);
-        g.setColour (dragHover ? deltaCol.withAlpha (0.08f) : col::well);
+        g.setColour (dragHover ? deltaCol.withAlpha (0.08f) : col::well.withAlpha (0.72f));
         g.fillRoundedRectangle (r, 10.0f);
         Path border;
         border.addRoundedRectangle (r.reduced (1.0f), 10.0f);
@@ -633,7 +620,8 @@ void DeltaEditor::layoutContent()
 
 void DeltaEditor::paintContent (Graphics& g)
 {
-    g.fillAll (col::bg);
+    sbaudio::drawBackground (g, content.getLocalBounds().toFloat());
+    sbaudio::drawTopBar (g, content.getLocalBounds().toFloat().withHeight (52.0f));
 
     // top bar
     ColourGradient grad (deltaCol, 20.0f, 0.0f, deltaCol2, 140.0f, 0.0f, false);

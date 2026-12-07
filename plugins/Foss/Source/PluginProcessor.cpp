@@ -63,6 +63,7 @@ FossProcessor::FossProcessor()
                           .withOutput ("Output", AudioChannelSet::stereo(), true)),
       apvts (*this, nullptr, "Foss", createLayout())
 {
+    sbaudio::setTheme (sbaudio::themes::foss());
     pRecover    = apvts.getRawParameterValue (ParamIDs::recover);
     pTame       = apvts.getRawParameterValue (ParamIDs::tame);
     pBias       = apvts.getRawParameterValue (ParamIDs::bias);

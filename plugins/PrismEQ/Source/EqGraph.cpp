@@ -33,7 +33,7 @@ Colour prismui::bandColour (int band)
 EqGraph::EqGraph (PrismEQProcessor& p) : proc (p)
 {
     setWantsKeyboardFocus (true);
-    setOpaque (true);
+    setOpaque (false);   // translucent background (theme motif shows through)
     setRepaintsOnMouseActivity (false);
 }
 
@@ -301,8 +301,10 @@ void EqGraph::paint (Graphics& g)
     const auto bounds = getLocalBounds().toFloat();
     const auto p = plot();
 
-    g.setGradientFill (ColourGradient (Colour (0xff12151b), 0.0f, 0.0f, Colour (0xff0b0d11), 0.0f, bounds.getBottom(), false));
-    g.fillAll();
+    // translucent so the prism motif behind the editor shows through
+    g.setGradientFill (ColourGradient (sbaudio::colours::well.withAlpha (0.62f), 0.0f, 0.0f,
+                                       sbaudio::colours::well.withAlpha (0.80f), 0.0f, bounds.getBottom(), false));
+    g.fillRect (bounds);
 
     // ---- grid ----
     g.setFont (sbaudio::uiFont (10.0f));

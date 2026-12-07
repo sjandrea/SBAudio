@@ -135,7 +135,7 @@ float HistoryView::gainToY (float db) const
 
 void HistoryView::paint (Graphics& g)
 {
-    g.fillAll (vpcol::well);
+    sbaudio::drawWell (g, getLocalBounds().toFloat().reduced (2.0f));
     const auto a = plotArea();
     const float levelBottom = levelToY (minDb);
     const float gainTop = gainToY (VoxPilotProcessor::gainLimitDb);
@@ -574,10 +574,7 @@ void VoxPilotEditor::setChoice (const char* id, float normalised)
 void VoxPilotEditor::drawPanel (Graphics& g, Rectangle<int> r, const String& title)
 {
     auto rf = r.toFloat();
-    g.setColour (vpcol::panel);
-    g.fillRoundedRectangle (rf, 8.0f);
-    g.setColour (vpcol::panelEdge);
-    g.drawRoundedRectangle (rf.reduced (0.5f), 8.0f, 1.0f);
+    sbaudio::drawPanel (g, rf, 8.0f);
     g.setColour (vpcol::textDim);
     g.setFont (uiFont (10.5f, true));
     g.drawText (title, r.withHeight (24).withTrimmedLeft (12), Justification::centredLeft);
@@ -596,14 +593,10 @@ static void drawLed (Graphics& g, Point<float> c, Colour col, bool on)
 
 void VoxPilotEditor::paint (Graphics& g)
 {
-    g.fillAll (vpcol::bg);
+    sbaudio::drawBackground (g, getLocalBounds().toFloat());
 
     // header
-    auto header = getLocalBounds().removeFromTop (kHeader);
-    g.setGradientFill (ColourGradient (Colour (0xff1a1d23), 0.0f, 0.0f, Colour (0xff111318), 0.0f, (float) kHeader, false));
-    g.fillRect (header);
-    g.setColour (vpcol::panelEdge);
-    g.drawHorizontalLine (kHeader - 1, 0.0f, (float) getWidth());
+    sbaudio::drawTopBar (g, getLocalBounds().removeFromTop (kHeader).toFloat());
 
     // logo: a little waveform glyph + name
     {

@@ -58,6 +58,7 @@ OptoTubeProcessor::OptoTubeProcessor()
                           .withOutput ("Output", AudioChannelSet::stereo(), true)),
       apvts (*this, nullptr, "OptoTube", createLayout())
 {
+    sbaudio::setTheme (sbaudio::themes::optoTube());
     pThreshold = apvts.getRawParameterValue (ParamIDs::threshold);
     pRatio     = apvts.getRawParameterValue (ParamIDs::ratio);
     pAttack    = apvts.getRawParameterValue (ParamIDs::attack);

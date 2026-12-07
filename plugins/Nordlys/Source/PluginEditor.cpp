@@ -16,10 +16,7 @@ namespace
 
     void drawSection (Graphics& g, Rectangle<float> r, const String& title, Colour titleCol = col::textDim)
     {
-        g.setColour (col::panel);
-        g.fillRoundedRectangle (r, 6.0f);
-        g.setColour (col::panelEdge);
-        g.drawRoundedRectangle (r.reduced (0.5f), 6.0f, 1.0f);
+        sbaudio::drawPanel (g, r);
         if (title.isNotEmpty())
         {
             g.setColour (titleCol);
@@ -338,10 +335,7 @@ namespace nordlysui
     void WaveDisplay::paint (Graphics& g)
     {
         auto b = getLocalBounds().toFloat();
-        g.setColour (col::well);
-        g.fillRoundedRectangle (b, 6.0f);
-        g.setColour (col::panelEdge);
-        g.drawRoundedRectangle (b.reduced (0.5f), 6.0f, 1.0f);
+        sbaudio::drawWell (g, b.reduced (2.0f));
 
         auto plot = b.reduced (10.0f, 18.0f);
         g.setColour (col::panelEdge.withAlpha (0.6f));
@@ -963,20 +957,9 @@ void NordlysEditor::layoutContent()
 void NordlysEditor::paintContent (Graphics& g)
 {
     const auto full = content.getLocalBounds().toFloat();
-    g.fillAll (col::bg);
-
-    // faint aurora in the background
-    g.setGradientFill (ColourGradient (auroraGreen.withAlpha (0.05f), 300.0f, 40.0f, auroraGreen.withAlpha (0.0f), 700.0f, 400.0f, true));
-    g.fillRect (full);
-    g.setGradientFill (ColourGradient (auroraViolet.withAlpha (0.05f), 1000.0f, 60.0f, auroraViolet.withAlpha (0.0f), 1200.0f, 500.0f, true));
-    g.fillRect (full);
-
-    // top bar
-    auto bar = full.withHeight (48.0f);
-    g.setColour (col::panel.withAlpha (0.9f));
-    g.fillRect (bar);
-    g.setColour (col::panelEdge);
-    g.fillRect (bar.removeFromBottom (1.0f));
+    // night sky with aurora over the mountains (sbaudio::themes::nordlys)
+    sbaudio::drawBackground (g, full);
+    sbaudio::drawTopBar (g, full.withHeight (48.0f));
     {
         const Rectangle<float> logo (16.0f, 0.0f, 350.0f, 48.0f);
         sbaudio::drawBrandTitle (g, logo, "Nordlys", "SYNTH",

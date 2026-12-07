@@ -586,10 +586,7 @@ void BandPanel::refresh()
 void BandPanel::paint (Graphics& g)
 {
     auto r = getLocalBounds().toFloat();
-    g.setColour (col::panel);
-    g.fillRoundedRectangle (r, 6.0f);
-    g.setColour (col::panelEdge);
-    g.drawRoundedRectangle (r.reduced (0.5f), 6.0f, 1.0f);
+    sbaudio::drawPanel (g, r);
     if (band < 0)
         return;
 
@@ -790,20 +787,12 @@ void EmberEditor::layoutContent()
 void EmberEditor::paintContent (Graphics& g)
 {
     const auto full = content.getLocalBounds().toFloat();
-    g.fillAll (col::bg);
-
-    auto bar = full.withHeight (44.0f);
-    g.setColour (col::panel);
-    g.fillRect (bar);
-    g.setColour (col::panelEdge);
-    g.fillRect (bar.removeFromBottom (1.0f));
+    sbaudio::drawBackground (g, full);
+    sbaudio::drawTopBar (g, full.withHeight (44.0f));
     sbaudio::drawBrandTitle (g, { 14.0f, 0.0f, 162.0f, 44.0f }, "Ember", "SATURATION", emberCol);
 
     auto ga = globalArea.toFloat();
-    g.setColour (col::panel);
-    g.fillRoundedRectangle (ga, 6.0f);
-    g.setColour (col::panelEdge);
-    g.drawRoundedRectangle (ga.reduced (0.5f), 6.0f, 1.0f);
+    sbaudio::drawPanel (g, ga);
     g.setColour (col::textDim);
     g.setFont (uiFont (10.5f, true));
     g.drawText ("GLOBALT", ga.reduced (14.0f, 10.0f).removeFromTop (14.0f), Justification::centredLeft);

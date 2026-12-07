@@ -66,6 +66,7 @@ private:
     };
 
     void timerCallback() override;
+    void updateModeColours();
     void paintContent (juce::Graphics&);
     void layoutContent();
     void setInfo (juce::Component&, const char* text);

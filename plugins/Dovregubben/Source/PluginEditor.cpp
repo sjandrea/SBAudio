@@ -6,8 +6,35 @@ using sbaudio::uiFont;
 
 namespace
 {
-    const Colour dovreCol  { 0xff8fd16a };   // moss green
-    const Colour dovreSoft { 0xffcdeaa0 };   // pale lichen (right channel)
+    // Each delay mode has its own palette (accent, background, panels, motif tint).
+    Colour dovreCol  { 0xff9fd36a };   // current mode accent (Tape: moss green)
+    Colour dovreSoft { 0xffcdeaa0 };   // lighter shade for the right channel
+
+    struct ModeLook { uint32 bg, panel, edge, well, accent, accent2; };
+    const ModeLook modeLooks[dovre::numModes] = {
+        /* Tape    – moss  */ { 0xff121810, 0xff1f2a1b, 0xff344530, 0xff090d08, 0xff9fd36a, 0xffd9c79a },
+        /* HiFi    – ice   */ { 0xff0d1420, 0xff18222f, 0xff2c3b4e, 0xff070b11, 0xff6ad0ff, 0xffcfe8ff },
+        /* BBD     – amber */ { 0xff1a120b, 0xff2a1e14, 0xff47331f, 0xff0d0805, 0xffffa64d, 0xffffd9a0 },
+        /* Digital – violet*/ { 0xff140f1e, 0xff221a33, 0xff3a2e55, 0xff09060f, 0xffc77dff, 0xffe6ccff },
+        /* Pitch   – teal  */ { 0xff0c1816, 0xff172826, 0xff29443f, 0xff060d0c, 0xff3fe0c5, 0xffc4f5ea },
+        /* Reverse – rose  */ { 0xff1b0e12, 0xff2c1820, 0xff4a2a36, 0xff0e0609, 0xffff6b8b, 0xffffc9d4 },
+        /* Ghost   – mist  */ { 0xff111318, 0xff1d2028, 0xff343846, 0xff08090c, 0xffc9d4ec, 0xfff4f7ff } };
+
+    /** Makes the theme match the mode. Returns true if anything changed. Cheap when already applied,
+        so it is also called before painting (several open instances share the theme). */
+    bool applyModeLook (int mode)
+    {
+        const auto& m = modeLooks[(size_t) jlimit (0, (int) dovre::numModes - 1, mode)];
+        dovreCol  = Colour (m.accent);
+        dovreSoft = dovreCol.interpolatedWith (Colours::white, 0.55f);
+        if (sbaudio::theme().accent == dovreCol && sbaudio::theme().bg == Colour (m.bg))
+            return false;
+        auto t = sbaudio::themes::dovregubben();
+        t.bg = Colour (m.bg); t.panel = Colour (m.panel); t.panelEdge = Colour (m.edge); t.well = Colour (m.well);
+        t.accent = dovreCol;  t.accent2 = Colour (m.accent2);
+        sbaudio::setTheme (t);
+        return true;
+    }
 
     String utf8 (const char* s) { return String (CharPointer_UTF8 (s)); }
 
@@ -19,10 +46,7 @@ namespace
     void drawPanel (Graphics& g, Rectangle<int> r, const String& title)
     {
         auto f = r.toFloat();
-        g.setColour (col::panel);
-        g.fillRoundedRectangle (f, 6.0f);
-        g.setColour (col::panelEdge);
-        g.drawRoundedRectangle (f.reduced (0.5f), 6.0f, 1.0f);
+        sbaudio::drawPanel (g, f);
         g.setColour (dovreCol);
         g.fillEllipse (f.getX() + 12.0f, f.getY() + 10.0f, 5.0f, 5.0f);
         g.setColour (col::textDim);
@@ -83,10 +107,7 @@ namespace dovreui
     void EchoDisplay::paint (Graphics& g)
     {
         auto full = getLocalBounds().toFloat();
-        g.setColour (col::well);
-        g.fillRoundedRectangle (full, 6.0f);
-        g.setColour (col::panelEdge);
-        g.drawRoundedRectangle (full.reduced (0.5f), 6.0f, 1.0f);
+        sbaudio::drawWell (g, (full).reduced (2.0f));
 
         // ---- taps -----------------------------------------------------------
         struct Tap { float t, amp; int ch; };   // ch: 0 = L, 1 = R, 2 = both
@@ -281,6 +302,7 @@ DovregubbenEditor::DovregubbenEditor (DovregubbenProcessor& p)
       modeButtons (*p.apvts.getParameter (ParamIDs::mode), dovre::modeNames, dovreCol),
       styleButtons (*p.apvts.getParameter (ParamIDs::style), dovre::styleNames, dovreCol)
 {
+    applyModeLook ((int) p.apvts.getRawParameterValue (ParamIDs::mode)->load());
     setLookAndFeel (&lnf);
     addAndMakeVisible (content);
 
@@ -444,14 +466,10 @@ void DovregubbenEditor::layoutContent()
 
 void DovregubbenEditor::paintContent (Graphics& g)
 {
+    if (lastMode >= 0) applyModeLook (lastMode);
     const auto full = content.getLocalBounds().toFloat();
-    g.fillAll (col::bg);
-
-    auto bar = full.withHeight (44.0f);
-    g.setColour (col::panel);
-    g.fillRect (bar);
-    g.setColour (col::panelEdge);
-    g.fillRect (bar.removeFromBottom (1.0f));
+    sbaudio::drawBackground (g, full);
+    sbaudio::drawTopBar (g, full.withHeight (44.0f));
     sbaudio::drawBrandTitle (g, { 14.0f, 0.0f, 360.0f, 44.0f }, "Dovregubben", "DELAY", dovreCol);
 
     g.setColour (col::textDim);
@@ -463,7 +481,7 @@ void DovregubbenEditor::paintContent (Graphics& g)
     drawPanel (g, diffPanel, "DIFFUSION");
     drawPanel (g, modPanel, "MODULATION");
     drawPanel (g, eqPanel, "EQ");
-    drawPanel (g, pitchPanel, lastMode == dovre::Ghost ? "GHOST  ·  FREKVENSSKIFT" : "PITCH");
+    drawPanel (g, pitchPanel, lastMode == dovre::Ghost ? utf8 ("GHOST  ·  FREKVENSSKIFT") : String ("PITCH"));
 
     // info strip
     auto is = infoStrip.toFloat();
@@ -485,6 +503,24 @@ void DovregubbenEditor::paintContent (Graphics& g)
     }
 }
 
+void DovregubbenEditor::updateModeColours()
+{
+    for (auto* c : content.getChildren())
+        if (auto* k = dynamic_cast<sbaudio::Knob*> (c))
+            k->slider.setColour (Slider::rotarySliderFillColourId, dovreCol);
+    for (auto* row : { &modeButtons, &styleButtons })
+        for (auto* b : row->buttons)
+        {
+            b->setColour (TextButton::buttonOnColourId, dovreCol);
+            b->setColour (TextButton::textColourOnId, col::bg);
+        }
+    syncBtn.setColour (TextButton::buttonOnColourId, dovreCol);
+    syncBtn.setColour (TextButton::textColourOnId, col::bg);
+    lnf.setColour (Slider::rotarySliderFillColourId, dovreCol);
+    lnf.setColour (TextButton::buttonOnColourId, dovreCol);
+    repaint();
+}
+
 void DovregubbenEditor::timerCallback()
 {
     const auto s = proc.readSettings();
@@ -495,7 +531,13 @@ void DovregubbenEditor::timerCallback()
     if (synced != lastSync || s.mode != lastMode || s.style != lastStyle)
     {
         const bool panelTitleChanged = (s.mode == dovre::Ghost) != (lastMode == dovre::Ghost);
+        const bool modeChanged = s.mode != lastMode;
         lastSync = synced; lastMode = s.mode; lastStyle = s.style;
+        if (modeChanged)
+        {
+            applyModeLook (s.mode);
+            updateModeColours();
+        }
         delay.setVisible (! synced);
         note.setVisible (synced);
         const bool pitchOn = s.mode == dovre::Pitch || s.mode == dovre::Ghost;

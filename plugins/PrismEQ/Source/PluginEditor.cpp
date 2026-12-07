@@ -119,10 +119,7 @@ void BandPanel::refresh()
 void BandPanel::paint (Graphics& g)
 {
     auto r = getLocalBounds().toFloat();
-    g.setColour (col::panel);
-    g.fillRoundedRectangle (r, 6.0f);
-    g.setColour (col::panelEdge);
-    g.drawRoundedRectangle (r.reduced (0.5f), 6.0f, 1.0f);
+    sbaudio::drawPanel (g, r);
 
     if (band < 0)
     {
@@ -328,22 +325,14 @@ void PrismEQEditor::setStateProperty (const char* id, const var& v)
 
 void PrismEQEditor::paint (Graphics& g)
 {
-    g.fillAll (col::bg);
-
-    auto top = getLocalBounds().removeFromTop (44).toFloat();
-    g.setColour (col::panel);
-    g.fillRect (top);
-    g.setColour (col::panelEdge);
-    g.fillRect (top.removeFromBottom (1.0f));
+    sbaudio::drawBackground (g, getLocalBounds().toFloat());
+    sbaudio::drawTopBar (g, getLocalBounds().removeFromTop (44).toFloat());
 
     sbaudio::drawBrandTitle (g, { 14.0f, 0.0f, 138.0f, 44.0f }, "PrismEQ", "DYNAMIC EQ", col::accent);
 
     // output strip background
     auto strip = getLocalBounds().removeFromBottom (150).removeFromRight (240).reduced (8, 8).toFloat();
-    g.setColour (col::panel);
-    g.fillRoundedRectangle (strip, 6.0f);
-    g.setColour (col::panelEdge);
-    g.drawRoundedRectangle (strip.reduced (0.5f), 6.0f, 1.0f);
+    sbaudio::drawPanel (g, strip);
 }
 
 void PrismEQEditor::resized()

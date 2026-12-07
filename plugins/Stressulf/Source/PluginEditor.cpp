@@ -393,9 +393,7 @@ void StressulfEditor::paintContent (Graphics& g)
     g.fillAll (col::bg);
 
     // top bar
-    auto bar = full.withHeight (34.0f);
-    g.setColour (col::panel);
-    g.fillRect (bar);
+    sbaudio::drawTopBar (g, full.withHeight (34.0f));
     sbaudio::drawBrandTitle (g, { 14.0f, 0.0f, 340.0f, 34.0f }, "Stressulf", "COMPRESSOR", stressCol);
 
     // faceplate: dark anodised metal with a whisper of the painting behind it

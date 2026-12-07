@@ -92,6 +92,7 @@ DeltaProcessor::DeltaProcessor()
                           .withOutput ("Output", AudioChannelSet::stereo(), true)),
       apvts (*this, nullptr, "Delta", createLayout())
 {
+    sbaudio::setTheme (sbaudio::themes::delta());
     for (auto& m : stemMeters) m = 0.0f;
     for (int s = 0; s < numStems; ++s)
     {

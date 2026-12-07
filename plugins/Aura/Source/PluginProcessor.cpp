@@ -87,6 +87,7 @@ AuraProcessor::AuraProcessor()
                           .withOutput ("Output", AudioChannelSet::stereo(), true)),
       apvts (*this, nullptr, "Aura", createLayout())
 {
+    sbaudio::setTheme (sbaudio::themes::aura());
     pAlgo     = apvts.getRawParameterValue (ParamIDs::algo);
     pPreDelay = apvts.getRawParameterValue (ParamIDs::preDelay);
     pDecay    = apvts.getRawParameterValue (ParamIDs::decay);
