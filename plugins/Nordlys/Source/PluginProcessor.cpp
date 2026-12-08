@@ -343,6 +343,7 @@ void NordlysProcessor::processBlock (AudioBuffer<float>& buffer, MidiBuffer& mid
 {
     ScopedNoDenormals noDenormals;
     keyboardState.processNextMidiBuffer (midi, 0, buffer.getNumSamples(), true);
+    midiMap.process (midi);
 
     HostTime host;
     if (auto* ph = getPlayHead())
@@ -371,7 +372,9 @@ void NordlysProcessor::setCurrentProgram (int i)
 
 void NordlysProcessor::getStateInformation (MemoryBlock& destData)
 {
-    if (auto xml = apvts.copyState().createXml())
+    auto state = apvts.copyState();
+    state.appendChild (midiMap.toTree(), nullptr);   // MIDI Learn / Fantom map lives in the project too
+    if (auto xml = state.createXml())
         copyXmlToBinary (*xml, destData);
 }
 
@@ -381,6 +384,12 @@ void NordlysProcessor::setStateInformation (const void* data, int sizeInBytes)
         if (xml->hasTagName (apvts.state.getType()))
         {
             auto tree = ValueTree::fromXml (*xml);
+            auto map = tree.getChildWithName (nordlys::MidiMap::tag);
+            if (map.isValid())
+            {
+                midiMap.fromTree (map, false);   // projects without a map keep the default from MidiMap.xml
+                tree.removeChild (map, nullptr);
+            }
             // Projects saved before a parameter existed (e.g. the FX rack) get its default, not a leftover value.
             sbaudio::PresetManager::addMissingDefaults (apvts, tree);
             apvts.replaceState (tree);

@@ -118,6 +118,11 @@ private:
     using ButtonAtt = juce::AudioProcessorValueTreeState::ButtonAttachment;
 
     void timerCallback() override;
+    void mouseDown (const juce::MouseEvent&) override;   // right-click on any knob → MIDI Learn
+    void showMidiMenu();
+    void showParamMidiMenu (const juce::String& id, juce::Component& target);
+    void showFantomHelp();
+    juce::String midiTargetName (const juce::StringArray& ids) const;
     void paintContent (juce::Graphics&);
     void layoutContent();
     void showPage (int);
@@ -132,6 +137,8 @@ private:
     sbaudio::LookAndFeel lnf;
     Content content { *this };
     sbaudio::PresetBar presetBar;
+    juce::TextButton midiButton { "MIDI" };
+    int midiVersionShown = -1;
 
     // left column
     nordlysui::OrbPad orb;

@@ -151,6 +151,40 @@ Prøv **modhjulet** og **Orb** på alle presetene – de fleste er koblet til no
 **Egne presets:** trykk **LAGRE** og gi et navn. De lagres som filer i
 `~/Library/Audio/Presets/SB Audio/Nordlys/` og kan kopieres mellom maskiner.
 
+## MIDI-kontroll og Roland Fantom
+
+Knotter og slidere på et keyboard kan styre Nordlys direkte. Det er laget et ferdig oppsett for **Roland Fantom**,
+men alt fungerer med alle keyboard som sender MIDI CC.
+
+**MIDI Learn:** høyreklikk en knott eller slider i Nordlys → *MIDI Learn*, og vri på knotten på keyboardet.
+På lagsidene kan du velge *bare dette laget* eller *alle lag* (én knott styrer f.eks. cutoff på A–D samtidig).
+Høyreklikk igjen for å fjerne koblingen. Knappen **MIDI** i toppfeltet viser hvor mange koblinger som finnes,
+lister dem (klikk for å fjerne) og har *Fjern alle koblinger*. Mod wheel (CC 1), sustain (CC 64), bank select og
+RPN/NRPN beholder sin vanlige funksjon og kan ikke læres.
+
+**Roland Fantom-oppsett:** *MIDI → Last Roland Fantom-oppsett*. Sett Fantom-ens knotter og slidere til å sende disse
+CC-numrene (i en sone som sender til ekstern MIDI / Logic, se *MIDI → Slik stiller du inn Fantom-en …*):
+
+| Fantom    | CC | Nordlys                  | Fantom    | CC | Nordlys          |
+|-----------|----|--------------------------|-----------|----|------------------|
+| Knott 1   | 74 | Cutoff (alle lag)        | Slider 1  | 16 | Nivå lag A       |
+| Knott 2   | 71 | Resonans (alle lag)      | Slider 2  | 17 | Nivå lag B       |
+| Knott 3   | 73 | Attack (alle lag)        | Slider 3  | 18 | Nivå lag C       |
+| Knott 4   | 72 | Release (alle lag)       | Slider 4  | 19 | Nivå lag D       |
+| Knott 5   | 75 | Orb X                    | Slider 5  | 20 | Effekt 1 mix     |
+| Knott 6   | 76 | Orb Y                    | Slider 6  | 21 | Effekt 2 mix     |
+| Knott 7   | 91 | Reverb mix               | Slider 7  | 22 | Effekt 3 mix     |
+| Knott 8   | 94 | Delay mix                | Slider 8  | 23 | Effekt 4 mix     |
+
+Knott 1–4 bruker de vanlige GM-numrene (74 = cutoff, 71 = resonans osv.), som mange Roland-synther sender som standard.
+
+- En knott som styrer **én** parameter er absolutt: knottens posisjon = parameterens verdi.
+- En knott som styrer **alle lag** er relativ: lagene flyttes like mye, så forskjellen mellom dem beholdes.
+  Helt ned eller helt opp samler dem.
+- Bevegelsene sendes til Logic som parameterendringer, så de kan tas opp som automasjon (Latch/Touch).
+- Koblingene lagres i Logic-prosjektet, og siste endrede oppsett brukes som standard i nye Nordlys-instanser
+  (`~/Library/Application Support/SB Audio/Nordlys/MidiMap.xml`). Presets endrer ikke koblingene.
+
 ## Bruk i Logic Pro
 
 1. Lag et nytt **Software Instrument**-spor og velg *AU Instruments → SB Audio → Nordlys*.

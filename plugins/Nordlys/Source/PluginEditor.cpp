@@ -13,6 +13,7 @@ namespace
     const Colour auroraPink   { 0xffe88bd8 };
 
     const Identifier uiPageId ("uiPage");
+    const Identifier midiParamProp ("midiParam");   // parameter ID on a control, for right-click MIDI Learn
 
     void drawSection (Graphics& g, Rectangle<float> r, const String& title, Colour titleCol = col::textDim)
     {
@@ -95,6 +96,7 @@ namespace nordlysui
             addAndMakeVisible (kn);
             const String id = k == 4 ? fxId (slot, fxp::mix) : fxId (slot, fxp::p[k]);
             sliderAtts.push_back (std::make_unique<AudioProcessorValueTreeState::SliderAttachment> (proc.apvts, id, kn.slider));
+            kn.slider.getProperties().set (midiParamProp, id);   // right-click → MIDI Learn
         }
         knobs[4]->slider.setTooltip (String (CharPointer_UTF8 ("Blanding av ren og effektbehandlet lyd. Dobbeltklikk = effektens standard.")));
         refresh (true);
@@ -435,6 +437,7 @@ namespace nordlysui
         dstA = std::make_unique<AudioProcessorValueTreeState::ComboBoxAttachment> (p.apvts, slotId (s, mp::dst), dst);
         layerA = std::make_unique<AudioProcessorValueTreeState::ComboBoxAttachment> (p.apvts, slotId (s, mp::layer), layer);
         amtA = std::make_unique<AudioProcessorValueTreeState::SliderAttachment> (p.apvts, slotId (s, mp::amt), amt);
+        amt.getProperties().set (midiParamProp, slotId (s, mp::amt));
     }
 
     void ModRow::resized()
@@ -469,6 +472,15 @@ NordlysEditor::NordlysEditor (NordlysProcessor& p)
     content.addAndMakeVisible (presetBar);
     presetBar.attachOverlayTo (content);
 
+    // ---- MIDI Learn / Roland Fantom ----
+    midiButton.setTooltip (String (CharPointer_UTF8 ("MIDI-kontroll: last Fantom-oppsettet, se og fjern koblinger.  "
+                                                     "Høyreklikk en knott for MIDI Learn.")));
+    midiButton.setColour (TextButton::buttonOnColourId, auroraGreen);
+    midiButton.setColour (TextButton::textColourOnId, col::bg);
+    midiButton.onClick = [this] { showMidiMenu(); };
+    content.addAndMakeVisible (midiButton);
+    content.addMouseListener (this, true);
+
     // ---- left column ----
     content.addAndMakeVisible (orb);
     setupKnob (orbRate, content, String (CharPointer_UTF8 ("Hvor fort Orb sirkler rundt punktet (0 = stille).")));
@@ -496,6 +508,7 @@ NordlysEditor::NordlysEditor (NordlysProcessor& p)
         content.addAndMakeVisible (s);
         sliderAtts.push_back (std::make_unique<SliderAtt> (proc.apvts, layerId (l, lp::level), s));
         s.setDoubleClickReturnValue (true, 80.0);
+        s.getProperties().set (midiParamProp, layerId (l, lp::level));
 
         auto& info = layerInfo[(size_t) l];
         info.setFont (uiFont (10.0f, true));
@@ -730,6 +743,7 @@ void NordlysEditor::setupCombo (ComboBox& c, Component& parent, const StringArra
 void NordlysEditor::attachKnob (sbaudio::Knob& k, const String& id, std::vector<std::unique_ptr<SliderAtt>>& atts)
 {
     atts.push_back (std::make_unique<SliderAtt> (proc.apvts, id, k.slider));
+    k.slider.getProperties().set (midiParamProp, id);   // right-click → MIDI Learn
     if (auto* prm = proc.apvts.getParameter (id))
         k.slider.setDoubleClickReturnValue (true, prm->convertFrom0to1 (prm->getDefaultValue()));
 }
@@ -836,6 +850,147 @@ void NordlysEditor::showPage (int p)
 }
 
 //==============================================================================
+//==============================================================================
+// MIDI Learn / Fantom
+namespace
+{
+    bool isLayerParam (const String& id)
+    {
+        return id.length() > 3 && id[0] == 'l' && CharacterFunctions::isDigit (id[1]) && id[2] == '_';
+    }
+}
+
+String NordlysEditor::midiTargetName (const StringArray& ids) const
+{
+    if (ids.isEmpty()) return {};
+    auto* p = proc.apvts.getParameter (ids[0]);
+    String n = p != nullptr ? p->getName (64) : ids[0];
+    if (ids.size() > 1)
+    {
+        if (isLayerParam (ids[0]) && n.length() > 2 && n[1] == ' ') n = n.substring (2);
+        n << " (" << (ids.size() == numLayers && isLayerParam (ids[0]) ? String ("alle lag") : String (ids.size()) + " parametere") << ")";
+    }
+    return n;
+}
+
+void NordlysEditor::mouseDown (const MouseEvent& e)
+{
+    if (! e.mods.isPopupMenu()) return;
+    for (auto* c = e.eventComponent; c != nullptr && c != &content; c = c->getParentComponent())
+    {
+        const auto id = c->getProperties()[midiParamProp].toString();
+        if (id.isNotEmpty()) { showParamMidiMenu (id, *c); return; }
+    }
+}
+
+void NordlysEditor::showParamMidiMenu (const String& id, Component& target)
+{
+    auto& map = proc.midiMap;
+    PopupMenu m;
+    auto* prm = proc.apvts.getParameter (id);
+    m.addSectionHeader (prm != nullptr ? prm->getName (64) : id);
+
+    StringArray allLayers;
+    if (isLayerParam (id))
+        for (int l = 0; l < numLayers; ++l) allLayers.add (layerId (l, id.substring (3).toRawUTF8()));
+
+    if (allLayers.isEmpty())
+        m.addItem (1, "MIDI Learn");
+    else
+    {
+        m.addItem (1, "MIDI Learn – bare lag " + layerLetter (id.substring (1, 2).getIntValue() - 1));
+        m.addItem (2, "MIDI Learn – alle lag (samme knott styrer A–D)");
+    }
+    if (const int cc = map.ccFor (id); cc >= 0)
+        m.addItem (3, String (CharPointer_UTF8 ("Fjern MIDI-kobling (CC ")) + String (cc) + ")");
+    if (map.isLearning())
+        m.addItem (4, "Avbryt MIDI Learn");
+
+    m.showMenuAsync (PopupMenu::Options().withTargetComponent (&target),
+                     [this, id, allLayers] (int r)
+                     {
+                         auto& mm = proc.midiMap;
+                         if (r == 1)      mm.startLearning (StringArray (id));
+                         else if (r == 2) mm.startLearning (allLayers);
+                         else if (r == 3)
+                         {
+                             // removing one layer of an "all layers" mapping removes the whole group
+                             const int cc = mm.ccFor (id);
+                             auto entries = mm.getEntries();
+                             entries.erase (std::remove_if (entries.begin(), entries.end(), [cc] (auto& x) { return x.cc == cc; }), entries.end());
+                             mm.setEntries (entries);
+                         }
+                         else if (r == 4) mm.cancelLearning();
+                     });
+}
+
+void NordlysEditor::showMidiMenu()
+{
+    auto& map = proc.midiMap;
+    PopupMenu m;
+    if (map.isLearning())
+    {
+        m.addItem (5, "Avbryt MIDI Learn (venter på: " + midiTargetName (map.getLearnIds()) + ")");
+        m.addSeparator();
+    }
+    m.addItem (1, String (CharPointer_UTF8 ("Last Roland Fantom-oppsett (8 knotter + 8 slidere)")));
+    m.addItem (2, String (CharPointer_UTF8 ("Slik stiller du inn Fantom-en …")));
+    m.addSeparator();
+
+    const auto entries = map.getEntries();
+    if (entries.empty())
+        m.addItem (-1, String (CharPointer_UTF8 ("Ingen koblinger – høyreklikk en knott for MIDI Learn")), false);
+    else
+    {
+        m.addSectionHeader ("KOBLINGER (klikk for å fjerne)");
+        for (size_t i = 0; i < entries.size(); ++i)
+            m.addItem (100 + (int) i, "CC " + String (entries[i].cc).paddedLeft ('0', 2) + String (CharPointer_UTF8 ("   →   "))
+                                          + midiTargetName (entries[i].ids));
+        m.addSeparator();
+        m.addItem (3, "Fjern alle koblinger");
+    }
+
+    m.showMenuAsync (PopupMenu::Options().withTargetComponent (&midiButton),
+                     [this, entries] (int r)
+                     {
+                         auto& mm = proc.midiMap;
+                         if (r == 1)      mm.setEntries (nordlys::MidiMap::fantomLayout());
+                         else if (r == 2) showFantomHelp();
+                         else if (r == 3) mm.clear();
+                         else if (r == 5) mm.cancelLearning();
+                         else if (r >= 100 && r - 100 < (int) entries.size())
+                         {
+                             auto e = entries;
+                             e.erase (e.begin() + (r - 100));
+                             mm.setEntries (e);
+                         }
+                     });
+}
+
+void NordlysEditor::showFantomHelp()
+{
+    String t = String (CharPointer_UTF8 (
+        "1.  Koble Fantom-en til Macen med USB og velg den som MIDI-inngang i Logic.\n"
+        "2.  På Fantom-en: lag en sone som sender til EXT (ekstern MIDI, kanal = sporets kanal i Logic).\n"
+        "3.  I sonens kontrolloppsett: sett knottene og sliderne til å sende CC-numrene under.\n"
+        "4.  Velg «Last Roland Fantom-oppsett» i MIDI-menyen i Nordlys.\n\n"));
+    const auto layout = nordlys::MidiMap::fantomLayout();
+    auto nameFor = [&] (int cc)
+    {
+        for (auto& e : layout) if (e.cc == cc) return midiTargetName (e.ids);
+        return String();
+    };
+    for (auto& k : nordlys::MidiMap::fantomKnobs)
+        t << String (CharPointer_UTF8 (k.control)) << "   CC " << k.cc << String (CharPointer_UTF8 ("   →   ")) << nameFor (k.cc) << "\n";
+    t << "\n";
+    for (auto& k : nordlys::MidiMap::fantomSliders)
+        t << String (CharPointer_UTF8 (k.control)) << "   CC " << k.cc << String (CharPointer_UTF8 ("   →   ")) << nameFor (k.cc) << "\n";
+    t << String (CharPointer_UTF8 ("\nKnotter som styrer alle lag flytter lagene like mye, så forskjellen mellom dem beholdes. "
+                                   "Helt opp eller helt ned samler dem.  Koblingene lagres i prosjektet og brukes som "
+                                   "standard i nye Nordlys-instanser."));
+    AlertWindow::showMessageBoxAsync (MessageBoxIconType::InfoIcon, "Roland Fantom + Nordlys", t, "OK", this);
+}
+
 void NordlysEditor::paint (Graphics& g)
 {
     g.fillAll (col::bg);
@@ -852,6 +1007,7 @@ void NordlysEditor::resized()
 void NordlysEditor::layoutContent()
 {
     presetBar.setBounds (380, 10, 480, 28);
+    midiButton.setBounds (870, 10, 110, 28);
     presetBar.getOverlay().setBounds (content.getLocalBounds());
 
     // left column
@@ -995,6 +1151,14 @@ void NordlysEditor::paintContent (Graphics& g)
 
 void NordlysEditor::timerCallback()
 {
+    if (const int mv = proc.midiMap.version.load(); mv != midiVersionShown)
+    {
+        midiVersionShown = mv;
+        const bool learning = proc.midiMap.isLearning();
+        midiButton.setToggleState (learning, dontSendNotification);
+        midiButton.setButtonText (learning ? String (CharPointer_UTF8 ("VRI EN KNOTT …"))
+                                           : "MIDI  " + String ((int) proc.midiMap.getEntries().size()));
+    }
     orb.setLive (proc.engine.orbXOut.load(), proc.engine.orbYOut.load());
 
     const float pk = proc.engine.outPeak.exchange (0.0f);

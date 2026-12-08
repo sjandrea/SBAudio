@@ -5,6 +5,7 @@
 #include <sbaudio_common/sbaudio_common.h>
 #include "Params.h"
 #include "SynthEngine.h"
+#include "MidiMap.h"
 
 class NordlysProcessor : public juce::AudioProcessor
 {
@@ -41,6 +42,7 @@ public:
     std::unique_ptr<sbaudio::PresetManager> presets;
     juce::MidiKeyboardState keyboardState;   // on-screen keyboard
     nordlys::Engine engine;
+    nordlys::MidiMap midiMap { apvts };   // Fantom / MIDI Learn
 
 private:
     juce::AudioProcessorValueTreeState::ParameterLayout createLayout();
