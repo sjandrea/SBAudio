@@ -63,6 +63,7 @@ README-er og brukertekster skrives på norsk, kode og kommentarer i koden kan v�
 | Dovregubben | `Dovr`   | aufx    | Karakter-delay: Tape, HiFi, BBD, Digital, Pitch, Reverse, Ghost + dobling (à la Valhalla Delay) |
 | Renske   | `Rnsk`      | aufx    | Reparasjonskjede: de-clip, de-click, de-hum, de-noise, publikumsstøy, de-reverb, de-ess, rebalanse m.m. + assistent (à la RX) |
 | Delta    | `Dlta`      | aufx    | Nevral stem splitter (BS-RoFormer SW / Demucs via Core ML): 6 stemmer, forfining, lead/kor, mikser, tempo/toneart (à la Logic/UVR/SpectralLayers/MVSEP/Moises) |
+| Galder   | `Gldr`      | aufx    | Vokalkjede med assistent: tonekorreksjon, harmoni, pust/plosiv/gate, stabilisator, dynamisk EQ, kompressorer, seriekompressor, de-esser, metning, unmask, dimensjon, delay/reverb med kast, limiter (à la Nectar 5) |
 
 ## Ny plugin
 
@@ -75,7 +76,7 @@ README-er og brukertekster skrives på norsk, kode og kommentarer i koden kan v�
    `~/Library/Audio/Presets/SB Audio/<Navn>`) og `sbaudio::PresetBar` – se OptoTube for et enkelt eksempel.
 3. Legg pluginen inn i registeret over og lag en `README.md` (samme oppbygging som VoxPilot), `docs/screenshot.png`
    og `docs/installer.txt` (2–3 setninger som vises i installasjonsappen) og `docs/category.txt` (én av nøklene i
-   `scripts/categories.sh`, f.eks. `Dynamikk`, `EQ`, `Metning`, `Rom`, `Mastering`, `Reparasjon`, `Stemmer`, `Instrument` – styrer grupperingen
+   `scripts/categories.sh`, f.eks. `Dynamikk`, `EQ`, `Metning`, `Rom`, `Mastering`, `Reparasjon`, `Stemmer`, `Vokal`, `Instrument` – styrer grupperingen
    i installasjonsfilene).
 4. Bygg med `scripts/build.sh <Navn>` og sørg for at `auval` passerer.
 

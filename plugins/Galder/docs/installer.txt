@@ -1,0 +1,1 @@
+Vokalkjede som gjør alt fra tonekorreksjon og harmonistemmer til opprydding, dynamisk EQ, kompressorer, de-esser, metning, dobling, delay og reverb – i én plugin. En assistent lytter på vokalen (og musikken), finner toneart, intonasjon, s-lyder og tonal balanse, og setter opp hele kjeden for valgt stil.

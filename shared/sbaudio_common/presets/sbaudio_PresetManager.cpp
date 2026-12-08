@@ -35,6 +35,9 @@ void PresetManager::loadFactoryPreset (int i)
         return;
 
     const auto& preset = factory[(size_t) i];
+    Values values = preset.values;
+    if (adjuster != nullptr)
+        adjuster (values);
     struct Change { RangedAudioParameter* param; float value; bool gate; };
     std::vector<Change> changes;
     for (auto* base : apvts.processor.getParameters())
@@ -44,7 +47,7 @@ void PresetManager::loadFactoryPreset (int i)
             continue;
 
         float norm = p->getDefaultValue();
-        for (const auto& [id, plain] : preset.values)
+        for (const auto& [id, plain] : values)
             if (id == p->getParameterID())
                 norm = p->convertTo0to1 (plain);
         changes.push_back ({ p, norm, gating != nullptr && gating (p->getParameterID()) });

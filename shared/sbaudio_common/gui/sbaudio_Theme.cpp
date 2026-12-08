@@ -572,6 +572,40 @@ namespace
         river (main, 18.0f, t.accent);
     }
 
+    void drawVoice (Graphics& g, Rectangle<float> a, const Theme& t)
+    {
+        const float w = a.getWidth(), h = a.getHeight();
+        const Point<float> src (a.getX() + w * 0.08f, a.getY() + h * 0.55f);
+        // rings of sound spreading from the singer
+        for (int i = 1; i <= 14; ++i)
+        {
+            const float r = (float) i * w * 0.075f;
+            const float alpha = 0.10f * (1.0f - (float) i / 15.0f);
+            Path arc;
+            arc.addCentredArc (src.x, src.y, r, r * 0.9f, 0.0f, MathConstants<float>::pi * 0.18f, MathConstants<float>::pi * 0.82f, true);
+            g.setColour ((i % 3 == 0 ? t.accent2 : t.accent).withAlpha (alpha));
+            g.strokePath (arc, PathStrokeType (1.4f));
+        }
+        // a sung phrase: waveform with an envelope, glowing
+        Path wave;
+        const float mid = a.getY() + h * 0.55f;
+        for (int i = 0; i <= 900; ++i)
+        {
+            const float u = (float) i / 900.0f;
+            const float env = std::pow (std::sin (MathConstants<float>::pi * jlimit (0.0f, 1.0f, (u - 0.05f) / 0.9f)), 1.5f)
+                            * (0.55f + 0.45f * std::sin (u * 9.0f));
+            const float y = mid + h * 0.16f * env * std::sin (u * 210.0f) * (0.7f + 0.3f * std::sin (u * 37.0f));
+            if (i == 0) wave.startNewSubPath (a.getX() + u * w, y); else wave.lineTo (a.getX() + u * w, y);
+        }
+        g.setColour (t.accent.withAlpha (0.05f));
+        g.strokePath (wave, PathStrokeType (7.0f));
+        g.setColour (t.accent.withAlpha (0.14f));
+        g.strokePath (wave, PathStrokeType (1.2f));
+        // honey glow behind the singer
+        g.setGradientFill (ColourGradient (t.accent.withAlpha (0.16f), src.x, src.y, t.accent.withAlpha (0.0f), src.x + w * 0.35f, src.y, true));
+        g.fillEllipse (src.x - w * 0.35f, src.y - w * 0.35f, w * 0.7f, w * 0.7f);
+    }
+
     Image& bgCache() { static Image img; return img; }
     String& bgKey()  { static String k; return k; }
 }
@@ -646,6 +680,7 @@ namespace themes
     Theme dovregubben() { return make (0xff121810, 0xff1f2a1b, 0xff344530, 0xff090d08, 0xffe6ecd8, 0xff8d9a80, 0xff9fd36a, 0xffd9c79a, KnobStyle::Wood, Motif::Mountains, 0.60f); }
     Theme renske()      { return make (0xff0e1716, 0xff182826, 0xff2b433f, 0xff08100f, 0xffe2f2ee, 0xff7fa09a, 0xff3fe0b0, 0xffc4f2e2, KnobStyle::Precise, Motif::Clean, 0.66f); }
     Theme delta()       { return make (0xff0b1716, 0xff142624, 0xff264340, 0xff060e0d, 0xffe0f0ec, 0xff7f9e98, 0xff3fd0b0, 0xffe9c46a, KnobStyle::Slim, Motif::Delta, 0.62f); }
+    Theme galder()      { return make (0xff150d15, 0xff241826, 0xff3d2a40, 0xff0b070b, 0xfff3e6ee, 0xffa48ea0, 0xffffb547, 0xffe8668f, KnobStyle::Halo, Motif::Voice, 0.64f); }
 }
 
 //==============================================================================
@@ -685,6 +720,7 @@ void drawBackground (Graphics& g, Rectangle<float> area)
             case Motif::Mountains: drawMountains (ig, a, t); break;
             case Motif::Clean:  drawClean (ig, a, t);  break;
             case Motif::Delta:  drawDelta (ig, a, t);  break;
+            case Motif::Voice:  drawVoice (ig, a, t);  break;
             case Motif::None:   break;
         }
         // vignette

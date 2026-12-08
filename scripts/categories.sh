@@ -4,6 +4,7 @@
 # Rekkefølgen her er rekkefølgen i installasjonsprogrammet; innenfor en kategori sorteres alfabetisk.
 # Mangler category.txt, havner instrumenter under «Instrument» og effekter under «Annet».
 SBAUDIO_CATEGORIES=(
+  "Vokal|Vokalkjeder"
   "Dynamikk|Kompressorer og dynamikk"
   "EQ|EQ og tonal balanse"
   "Metning|Metning"

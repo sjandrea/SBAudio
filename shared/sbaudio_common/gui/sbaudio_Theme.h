@@ -11,7 +11,7 @@
 namespace sbaudio
 {
     enum class KnobStyle { Classic, Halo, Bakelite, Led, Instrument, Glass, Knurled, Stone, Console, Machined, Wood, Precise, Slim };
-    enum class Motif { None, Arches, Tubes, Aurora, Radar, Prism, Sparks, Water, Plate, Mountains, Clean, Delta };
+    enum class Motif { None, Arches, Tubes, Aurora, Radar, Prism, Sparks, Water, Plate, Mountains, Clean, Delta, Voice };
 
     struct Theme
     {
@@ -41,6 +41,7 @@ namespace sbaudio
         Theme dovregubben(); // Dovre: moss + brass, wooden knobs, mountains and tape reels
         Theme renske();    // clean: slate + mint, precise matte knobs, clean spectrum and sparkle
         Theme delta();     // river delta: teal + sand, slim knobs, a river splitting in six
+        Theme galder();    // chant: dark plum + honey gold, halo knobs, a voice's waveform with rings of sound
     }
 
     /** Full background: base gradient, the theme's motif and a vignette (cached per size). */
