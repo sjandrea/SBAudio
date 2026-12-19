@@ -92,6 +92,24 @@ namespace nordlysui
         std::unique_ptr<juce::AudioProcessorValueTreeState::ComboBoxAttachment> srcA, viaA, dstA, layerA;
         std::unique_ptr<juce::AudioProcessorValueTreeState::SliderAttachment> amtA;
     };
+
+    /** "Koble til Fantom": full-screen card that walks through knob 1–8 and slider 1–8. */
+    class FantomWizard : public juce::Component
+    {
+    public:
+        FantomWizard();
+        void update (const juce::String& control, const juce::String& target, int index, int count, int learned, bool duplicate);
+        void paint (juce::Graphics&) override;
+        void resized() override;
+
+        juce::TextButton skip, cancel;
+
+    private:
+        juce::String control, target;
+        int index = 0, count = 0, learned = 0;
+        bool duplicate = false;
+        juce::Rectangle<int> card() const { return getLocalBounds().withSizeKeepingCentre (560, 250); }
+    };
 }
 
 class NordlysEditor : public juce::AudioProcessorEditor, private juce::Timer
@@ -139,6 +157,8 @@ private:
     sbaudio::PresetBar presetBar;
     juce::TextButton midiButton { "MIDI" };
     int midiVersionShown = -1;
+    nordlysui::FantomWizard fantomWizard;
+    bool wizardShown = false, wizardCancelled = false;
 
     // left column
     nordlysui::OrbPad orb;

@@ -458,6 +458,88 @@ namespace nordlysui
         g.setFont (uiFont (13.0f, true));
         g.drawText (String (slot + 1), getLocalBounds().removeFromLeft (28), Justification::centred, false);
     }
+
+    //==========================================================================
+    FantomWizard::FantomWizard()
+    {
+        skip.setButtonText (String (CharPointer_UTF8 ("Hopp over")));
+        cancel.setButtonText ("Avbryt");
+        addAndMakeVisible (skip);
+        addAndMakeVisible (cancel);
+    }
+
+    void FantomWizard::update (const String& c, const String& t, int i, int n, int l, bool d)
+    {
+        control = c; target = t; index = i; count = n; learned = l; duplicate = d;
+        repaint();
+    }
+
+    void FantomWizard::resized()
+    {
+        auto b = card().reduced (24).removeFromBottom (30);
+        cancel.setBounds (b.removeFromRight (110));
+        b.removeFromRight (10);
+        skip.setBounds (b.removeFromRight (110));
+    }
+
+    void FantomWizard::paint (Graphics& g)
+    {
+        g.fillAll (Colours::black.withAlpha (0.6f));   // dims (and blocks) the rest of Nordlys
+        const auto c = card().toFloat();
+        g.setColour (col::panel);
+        g.fillRoundedRectangle (c, 10.0f);
+        g.setColour (auroraGreen.withAlpha (0.7f));
+        g.drawRoundedRectangle (c.reduced (0.5f), 10.0f, 1.2f);
+
+        auto r = card().reduced (24);
+        g.setColour (auroraGreen);
+        g.setFont (uiFont (11.0f, true));
+        g.drawText ("KOBLE TIL FANTOM", r.removeFromTop (16), Justification::left);
+        g.setColour (col::textDim);
+        g.drawText ("Steg " + String (index + 1) + " av " + String (count) + String (CharPointer_UTF8 ("   ·   ")) + String (learned) + " koblet",
+                    r.getX(), r.getY() - 16, r.getWidth(), 16, Justification::right);
+        r.removeFromTop (18);
+
+        const bool slider = control.startsWithIgnoreCase ("Slider");
+        g.setColour (col::text);
+        g.setFont (uiFont (30.0f, true));
+        g.drawText ((slider ? String (CharPointer_UTF8 ("Dra ")) : String ("Vri ")) + control + String (CharPointer_UTF8 (" på Fantom-en")),
+                    r.removeFromTop (40), Justification::left);
+        g.setFont (uiFont (15.0f, false));
+        g.setColour (auroraGreen);
+        g.drawText (String (CharPointer_UTF8 ("→  ")) + target, r.removeFromTop (24), Justification::left);
+        r.removeFromTop (12);
+
+        // progress: one dot per control
+        {
+            auto dots = r.removeFromTop (12);
+            const float step = jmin (30.0f, (float) dots.getWidth() / (float) jmax (1, count));
+            for (int i = 0; i < count; ++i)
+            {
+                const auto d = Rectangle<float> (dots.getX() + (float) i * step, (float) dots.getY(), 9.0f, 9.0f);
+                g.setColour (i < index ? auroraGreen.withAlpha (0.8f) : i == index ? col::text : col::panelEdge);
+                g.fillEllipse (d);
+            }
+        }
+        r.removeFromTop (14);
+
+        g.setFont (uiFont (12.5f, false));
+        if (duplicate)
+        {
+            g.setColour (col::amber);
+            g.drawFittedText (String (CharPointer_UTF8 ("Denne kontrollen sender det samme som en du allerede har koblet. "
+                                                        "Trykk ASSIGN på Fantom-en (ikke PAN/LEVEL) og prøv igjen, eller hopp over.")),
+                              r.removeFromTop (36), Justification::topLeft, 2);
+        }
+        else
+        {
+            g.setColour (col::textDim);
+            g.drawFittedText (String (CharPointer_UTF8 ("Sonen på Fantom-en må stå på EXT (grønn), og ASSIGN må lyse. "
+                                                        "Svarer ikke en kontroll, trykk Hopp over.")),
+                              r.removeFromTop (36), Justification::topLeft, 2);
+        }
+    }
+
 }
 
 //==============================================================================
@@ -473,12 +555,15 @@ NordlysEditor::NordlysEditor (NordlysProcessor& p)
     presetBar.attachOverlayTo (content);
 
     // ---- MIDI Learn / Roland Fantom ----
-    midiButton.setTooltip (String (CharPointer_UTF8 ("MIDI-kontroll: last Fantom-oppsettet, se og fjern koblinger.  "
+    midiButton.setTooltip (String (CharPointer_UTF8 ("MIDI-kontroll: koble til Fantom, se og fjern koblinger.  "
                                                      "Høyreklikk en knott for MIDI Learn.")));
     midiButton.setColour (TextButton::buttonOnColourId, auroraGreen);
     midiButton.setColour (TextButton::textColourOnId, col::bg);
     midiButton.onClick = [this] { showMidiMenu(); };
     content.addAndMakeVisible (midiButton);
+    fantomWizard.skip.onClick   = [this] { proc.midiMap.wizardSkip(); };
+    fantomWizard.cancel.onClick = [this] { wizardCancelled = true; proc.midiMap.cancelWizard(); };
+    content.addChildComponent (fantomWizard);
     content.addMouseListener (this, true);
 
     // ---- left column ----
@@ -933,8 +1018,9 @@ void NordlysEditor::showMidiMenu()
         m.addItem (5, "Avbryt MIDI Learn (venter på: " + midiTargetName (map.getLearnIds()) + ")");
         m.addSeparator();
     }
-    m.addItem (1, String (CharPointer_UTF8 ("Last Roland Fantom-oppsett (8 knotter + 8 slidere)")));
-    m.addItem (2, String (CharPointer_UTF8 ("Slik stiller du inn Fantom-en …")));
+    m.addItem (6, String (CharPointer_UTF8 ("Koble til Fantom … (vri hver knott og slider én gang)")));
+    m.addItem (1, String (CharPointer_UTF8 ("Bruk standard Fantom-oppsett (CC-numrene i veiledningen)")));
+    m.addItem (2, String (CharPointer_UTF8 ("Slik kobler du til Fantom-en …")));
     m.addSeparator();
 
     const auto entries = map.getEntries();
@@ -958,6 +1044,7 @@ void NordlysEditor::showMidiMenu()
                          else if (r == 2) showFantomHelp();
                          else if (r == 3) mm.clear();
                          else if (r == 5) mm.cancelLearning();
+                         else if (r == 6) mm.startWizard();
                          else if (r >= 100 && r - 100 < (int) entries.size())
                          {
                              auto e = entries;
@@ -969,25 +1056,15 @@ void NordlysEditor::showMidiMenu()
 
 void NordlysEditor::showFantomHelp()
 {
-    String t = String (CharPointer_UTF8 (
-        "1.  Koble Fantom-en til Macen med USB og velg den som MIDI-inngang i Logic.\n"
-        "2.  På Fantom-en: lag en sone som sender til EXT (ekstern MIDI, kanal = sporets kanal i Logic).\n"
-        "3.  I sonens kontrolloppsett: sett knottene og sliderne til å sende CC-numrene under.\n"
-        "4.  Velg «Last Roland Fantom-oppsett» i MIDI-menyen i Nordlys.\n\n"));
-    const auto layout = nordlys::MidiMap::fantomLayout();
-    auto nameFor = [&] (int cc)
-    {
-        for (auto& e : layout) if (e.cc == cc) return midiTargetName (e.ids);
-        return String();
-    };
-    for (auto& k : nordlys::MidiMap::fantomKnobs)
-        t << String (CharPointer_UTF8 (k.control)) << "   CC " << k.cc << String (CharPointer_UTF8 ("   →   ")) << nameFor (k.cc) << "\n";
-    t << "\n";
-    for (auto& k : nordlys::MidiMap::fantomSliders)
-        t << String (CharPointer_UTF8 (k.control)) << "   CC " << k.cc << String (CharPointer_UTF8 ("   →   ")) << nameFor (k.cc) << "\n";
-    t << String (CharPointer_UTF8 ("\nKnotter som styrer alle lag flytter lagene like mye, så forskjellen mellom dem beholdes. "
-                                   "Helt opp eller helt ned samler dem.  Koblingene lagres i prosjektet og brukes som "
-                                   "standard i nye Nordlys-instanser."));
+    const String t = String (CharPointer_UTF8 (
+        "1.  Koble Fantom-en til Macen med USB. Velg Nordlys-sporet i Logic.\n"
+        "2.  På Fantom-en: hold SHIFT og trykk ZONE INT/EXT for sonen du spiller på, så knappen lyser grønt (EXT).\n"
+        "3.  Trykk ASSIGN på Fantom-en, så knottene og sliderne sender til Logic.\n"
+        "4.  Spill. Nordlys har et ferdig Fantom-oppsett fra start.\n\n"
+        "Svarer ikke knottene, eller styrer de feil ting?  Velg «Koble til Fantom …» i MIDI-menyen og vri hver "
+        "knott og dra hver slider når Nordlys ber om det. Det tar et halvt minutt og trengs bare én gang.\n\n"
+        "Knott 1–4: cutoff, resonans, attack, release (alle lag)    Knott 5–6: Orb X/Y    Knott 7–8: reverb/delay\n"
+        "Slider 1–4: nivå lag A–D    Slider 5–8: mix effekt 1–4"));
     AlertWindow::showMessageBoxAsync (MessageBoxIconType::InfoIcon, "Roland Fantom + Nordlys", t, "OK", this);
 }
 
@@ -1009,6 +1086,7 @@ void NordlysEditor::layoutContent()
     presetBar.setBounds (380, 10, 480, 28);
     midiButton.setBounds (870, 10, 110, 28);
     presetBar.getOverlay().setBounds (content.getLocalBounds());
+    fantomWizard.setBounds (content.getLocalBounds());
 
     // left column
     orb.setBounds (32, 78, 260, 236);
@@ -1154,10 +1232,29 @@ void NordlysEditor::timerCallback()
     if (const int mv = proc.midiMap.version.load(); mv != midiVersionShown)
     {
         midiVersionShown = mv;
-        const bool learning = proc.midiMap.isLearning();
+        auto& mm = proc.midiMap;
+        const bool learning = mm.isLearning() || mm.isWizardActive();
         midiButton.setToggleState (learning, dontSendNotification);
         midiButton.setButtonText (learning ? String (CharPointer_UTF8 ("VRI EN KNOTT …"))
-                                           : "MIDI  " + String ((int) proc.midiMap.getEntries().size()));
+                                           : "MIDI  " + String ((int) mm.getEntries().size()));
+
+        if (mm.isWizardActive())
+        {
+            const auto st = mm.wizardCurrent();
+            fantomWizard.update (st.control, midiTargetName (st.ids), mm.wizardIndex(), mm.wizardCount(),
+                                 mm.wizardLearnedCount(), mm.wizardLastWasDuplicate());
+            if (! wizardShown) { wizardShown = true; wizardCancelled = false; fantomWizard.setVisible (true); fantomWizard.toFront (false); }
+        }
+        else if (wizardShown)
+        {
+            wizardShown = false;
+            fantomWizard.setVisible (false);
+            if (! wizardCancelled)
+                AlertWindow::showMessageBoxAsync (MessageBoxIconType::InfoIcon, "Fantom koblet til",
+                    String (CharPointer_UTF8 ("Nordlys styres nå av ")) + String ((int) mm.getEntries().size())
+                        + String (CharPointer_UTF8 (" kontroller på Fantom-en. Oppsettet lagres og brukes i nye Nordlys-instanser.")),
+                    "OK", this);
+        }
     }
     orb.setLive (proc.engine.orbXOut.load(), proc.engine.orbYOut.load());
 

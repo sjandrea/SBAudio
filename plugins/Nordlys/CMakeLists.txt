@@ -24,3 +24,7 @@ target_sources(Nordlys PRIVATE
 
 sbaudio_configure_plugin(Nordlys)
 target_link_libraries(Nordlys PRIVATE juce::juce_dsp)
+
+if(SBAUDIO_TESTS)
+    add_subdirectory(tests)
+endif()

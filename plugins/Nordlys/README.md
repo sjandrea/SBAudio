@@ -162,8 +162,11 @@ Høyreklikk igjen for å fjerne koblingen. Knappen **MIDI** i toppfeltet viser h
 lister dem (klikk for å fjerne) og har *Fjern alle koblinger*. Mod wheel (CC 1), sustain (CC 64), bank select og
 RPN/NRPN beholder sin vanlige funksjon og kan ikke læres.
 
-**Roland Fantom-oppsett:** *MIDI → Last Roland Fantom-oppsett*. Sett Fantom-ens knotter og slidere til å sende disse
-CC-numrene (i en sone som sender til ekstern MIDI / Logic, se *MIDI → Slik stiller du inn Fantom-en …*):
+**Roland Fantom:** Fantom-oppsettet er på fra start. Sett sonen på Fantom-en til EXT (grønn), trykk ASSIGN og spill.
+Sender Fantom-en andre CC-numre, velg *MIDI → Koble til Fantom …*: Nordlys ber om knott 1–8 og slider 1–8 etter tur og
+lærer det de sender, uten at noe må stilles inn på Fantom-en. Steg for steg: [Fantom-veiledning](docs/Fantom-veiledning.md).
+
+Standardoppsettet (*MIDI → Bruk standard Fantom-oppsett*) bruker disse CC-numrene:
 
 | Fantom    | CC | Nordlys                  | Fantom    | CC | Nordlys          |
 |-----------|----|--------------------------|-----------|----|------------------|
@@ -183,7 +186,8 @@ Knott 1–4 bruker de vanlige GM-numrene (74 = cutoff, 71 = resonans osv.), som 
   Helt ned eller helt opp samler dem.
 - Bevegelsene sendes til Logic som parameterendringer, så de kan tas opp som automasjon (Latch/Touch).
 - Koblingene lagres i Logic-prosjektet, og siste endrede oppsett brukes som standard i nye Nordlys-instanser
-  (`~/Library/Application Support/SB Audio/Nordlys/MidiMap.xml`). Presets endrer ikke koblingene.
+  (`~/Library/Application Support/SB Audio/Nordlys/MidiMap.xml`; finnes ikke fila, brukes Fantom-oppsettet).
+  Presets endrer ikke koblingene.
 
 ## Bruk i Logic Pro
 
